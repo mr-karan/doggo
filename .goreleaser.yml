@@ -27,9 +27,6 @@ builds:
       - amd64
       - arm64
       - "386"
-    ignore:
-      - goos: windows
-        goarch: arm64
 
   - binary: doggo
     id: cli-armv6
