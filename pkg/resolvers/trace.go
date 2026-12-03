@@ -1307,5 +1307,5 @@ func defaultTraceExchange(ctx context.Context, network, server string, msg *dns.
 		}
 		client.Dialer = dialer
 	}
-	return client.ExchangeContext(ctx, msg, server)
+	return exchangeDNS(ctx, client.ExchangeContext, msg, server)
 }

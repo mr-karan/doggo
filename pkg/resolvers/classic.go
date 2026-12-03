@@ -3,6 +3,7 @@ package resolvers
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"strings"
 	"time"
 
@@ -21,6 +22,20 @@ type ClassicResolver struct {
 type ClassicResolverOpts struct {
 	UseTLS bool
 	UseTCP bool
+}
+
+func exchangeDNS(ctx context.Context, exchange func(context.Context, *dns.Msg, string) (*dns.Msg, time.Duration, error), msg *dns.Msg, server string) (response *dns.Msg, rtt time.Duration, err error) {
+	// Go panics on impossible socket write counts seen with some VPNs (golang/go#61060).
+	defer func() {
+		if failure := recover(); failure != nil {
+			if message, ok := failure.(string); ok && strings.HasPrefix(message, "invalid return from write: got ") {
+				err = errors.New(message)
+				return
+			}
+			panic(failure)
+		}
+	}()
+	return exchange(ctx, msg, server)
 }
 
 // NewClassicResolver accepts a list of nameservers and configures a DNS resolver.
@@ -97,7 +112,7 @@ func (r *ClassicResolver) query(ctx context.Context, question dns.Question, flag
 		// it's better to not rely on `rtt` provided here and calculate it ourselves.
 		now := time.Now()
 
-		in, _, err := client.ExchangeContext(ctx, &msg, r.server)
+		in, _, err := exchangeDNS(ctx, client.ExchangeContext, &msg, r.server)
 		if err != nil {
 			if err == context.Canceled || err == context.DeadlineExceeded {
 				return rsp, err
@@ -129,7 +144,7 @@ func (r *ClassicResolver) query(ctx context.Context, question dns.Question, flag
 				retry.Dialer = dialer
 			}
 			r.resolverOptions.Logger.Debug("Response truncated; retrying now", "protocol", retry.Net)
-			in, _, err = retry.ExchangeContext(ctx, &msg, r.server)
+			in, _, err = exchangeDNS(ctx, retry.ExchangeContext, &msg, r.server)
 			if err != nil {
 				return rsp, err
 			}

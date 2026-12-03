@@ -11,6 +11,30 @@ import (
 	"github.com/miekg/dns"
 )
 
+func TestExchangeDNSReportsInvalidWrite(t *testing.T) {
+	const invalidWrite = "invalid return from write: got 4 from a write of 1"
+	exchange := func(context.Context, *dns.Msg, string) (*dns.Msg, time.Duration, error) {
+		panic(invalidWrite)
+	}
+	response, _, err := exchangeDNS(context.Background(), exchange, new(dns.Msg), "[::1]:53")
+	if response != nil || err == nil || !strings.Contains(err.Error(), invalidWrite) {
+		t.Fatalf("exchange returned (%v, %v), want no response and the socket write error", response, err)
+	}
+}
+
+func TestExchangeDNSPropagatesUnexpectedPanic(t *testing.T) {
+	const unexpected = "unexpected panic"
+	defer func() {
+		if got := recover(); got != unexpected {
+			t.Errorf("panic = %v, want %q", got, unexpected)
+		}
+	}()
+	exchange := func(context.Context, *dns.Msg, string) (*dns.Msg, time.Duration, error) {
+		panic(unexpected)
+	}
+	_, _, _ = exchangeDNS(context.Background(), exchange, new(dns.Msg), "[::1]:53")
+}
+
 // TestClassicResolverOversizedUDPResponse ensures the classic UDP client's
 // receive buffer is large enough for responses bigger than 512 bytes even
 // when the query carries no EDNS0 OPT record advertising a buffer. Without
