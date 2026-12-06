@@ -51,7 +51,7 @@ func handleLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Prepare query flags.
-	var qFlags models.QueryFlags
+	qFlags := models.QueryFlags{RD: true}
 	if err := json.Unmarshal(b, &qFlags); err != nil {
 		app.Logger.Error("error unmarshalling payload", "error", err)
 		sendErrorResponse(w, "Invalid JSON payload", http.StatusBadRequest, nil)
@@ -122,11 +122,6 @@ func handleLookup(w http.ResponseWriter, r *http.Request) {
 		EDE:     app.QueryFlags.EDE,
 		ECS:     app.QueryFlags.ECS,
 		Bufsize: app.QueryFlags.Bufsize,
-	}
-
-	// Default to RD=true if not explicitly set
-	if !app.QueryFlags.RD && !app.QueryFlags.AA && !app.QueryFlags.AD && !app.QueryFlags.CD && !app.QueryFlags.Z && !app.QueryFlags.DO {
-		queryFlags.RD = true
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
