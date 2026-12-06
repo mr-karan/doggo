@@ -101,6 +101,10 @@ func TestGlobalpingMeasurementRejectsInvalidResolver(t *testing.T) {
 		{"overflow port", []string{"udp://1.1.1.1:65536"}},
 		{"UDP path", []string{"udp://resolver.example/dns-query"}},
 		{"UDP userinfo", []string{"udp://user@resolver.example"}},
+		{"UDP query", []string{"udp://resolver.example?port=5353"}},
+		{"UDP empty query", []string{"udp://resolver.example?"}},
+		{"UDP fragment", []string{"udp://resolver.example#dns"}},
+		{"UDP empty fragment", []string{"udp://resolver.example#"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,5 +123,34 @@ func TestGlobalpingMeasurementRejectsInvalidResolver(t *testing.T) {
 				t.Errorf("invalid resolver reached CreateMeasurement: %+v", client.request.Options)
 			}
 		})
+	}
+}
+
+func TestGlobalpingMeasurementRejectsIPResolverWithIPVersion(t *testing.T) {
+	for _, server := range []string{"1.1.1.1", "2001:db8::53", "udp://1.1.1.1", "tcp://[2001:db8::53]"} {
+		for _, ipv6 := range []bool{false, true} {
+			version := "IPv4"
+			if ipv6 {
+				version = "IPv6"
+			}
+			t.Run(server+"/"+version, func(t *testing.T) {
+				client := &recordingGlobalpingClient{}
+				a := &App{
+					QueryFlags: models.QueryFlags{
+						QNames:      []string{"example.com"},
+						Nameservers: []string{server},
+						UseIPv4:     !ipv6,
+						UseIPv6:     ipv6,
+					},
+					globalping: client,
+				}
+				if _, err := a.GlobalpingMeasurement(); !errors.Is(err, ErrResolverIPVersionNotAllowed) {
+					t.Errorf("GlobalpingMeasurement() error = %v, want %v", err, ErrResolverIPVersionNotAllowed)
+				}
+				if client.request != nil {
+					t.Errorf("IP resolver with IP version reached CreateMeasurement: %+v", client.request.Options)
+				}
+			})
+		}
 	}
 }

@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/fatih/color"
 	"github.com/jsdelivr/globalping-go"
+	"github.com/mr-karan/doggo/pkg/models"
 	"github.com/mr-karan/doggo/pkg/resolvers"
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/tw"
@@ -248,30 +248,45 @@ func getGlobalPingLocationText(m *globalping.ProbeMeasurement) string {
 
 // parses the resolver string and returns the hostname, port, and protocol.
 func parseGlobalpingResolver(nameservers []string) (string, int, string, error) {
-	port := 53
-	protocol := "udp"
 	if len(nameservers) == 0 {
-		return "", port, protocol, nil
+		return "", 53, "udp", nil
 	}
 
 	if len(nameservers) > 1 {
 		return "", 0, "", errors.New("only one resolver is allowed for globalping")
 	}
 
-	u, err := url.Parse(nameservers[0])
+	endpoint := nameservers[0]
+	if _, host, ok := strings.Cut(endpoint, "://"); ok {
+		endpoint = host
+	}
+	if strings.ContainsAny(endpoint, "/?#@") {
+		return "", 0, "", errors.New("globalping resolver must contain only a host and optional port")
+	}
+
+	ns, err := initNameserver(nameservers[0])
 	if err != nil {
 		return "", 0, "", err
 	}
-	if u.Port() != "" {
-		port, err = strconv.Atoi(u.Port())
-		if err != nil {
-			return "", 0, "", err
-		}
-	}
-	switch u.Scheme {
-	case "tcp":
+	protocol := "udp"
+	switch ns.Type {
+	case models.UDPResolver:
+	case models.TCPResolver:
 		protocol = "tcp"
+	default:
+		return "", 0, "", errors.New("globalping supports only UDP and TCP resolvers")
 	}
 
-	return u.Hostname(), port, protocol, nil
+	host, rawPort, err := net.SplitHostPort(ns.Address)
+	if err != nil {
+		return "", 0, "", err
+	}
+	if host == "" {
+		return "", 0, "", errors.New("globalping resolver host is required")
+	}
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil || port == 0 {
+		return "", 0, "", fmt.Errorf("invalid globalping resolver port: %q", rawPort)
+	}
+	return host, int(port), protocol, nil
 }
