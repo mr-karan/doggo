@@ -256,14 +256,6 @@ func parseGlobalpingResolver(nameservers []string) (string, int, string, error) 
 		return "", 0, "", errors.New("only one resolver is allowed for globalping")
 	}
 
-	endpoint := nameservers[0]
-	if _, host, ok := strings.Cut(endpoint, "://"); ok {
-		endpoint = host
-	}
-	if strings.ContainsAny(endpoint, "/?#@") {
-		return "", 0, "", errors.New("globalping resolver must contain only a host and optional port")
-	}
-
 	ns, err := initNameserver(nameservers[0])
 	if err != nil {
 		return "", 0, "", err
@@ -275,6 +267,14 @@ func parseGlobalpingResolver(nameservers []string) (string, int, string, error) 
 		protocol = "tcp"
 	default:
 		return "", 0, "", errors.New("globalping supports only UDP and TCP resolvers")
+	}
+
+	endpoint := nameservers[0]
+	if _, host, ok := strings.Cut(endpoint, "://"); ok {
+		endpoint = host
+	}
+	if strings.ContainsAny(endpoint, "/?#@") {
+		return "", 0, "", errors.New("globalping resolver must contain only a host and optional port")
 	}
 
 	host, rawPort, err := net.SplitHostPort(ns.Address)
