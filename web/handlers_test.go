@@ -277,3 +277,157 @@ func TestHandleLookupRejectsInvalidRecordType(t *testing.T) {
 		t.Fatalf("body missing record-type validation error: %s", recorder.Body.String())
 	}
 }
+
+func startRecordingUDPDNSServer(t *testing.T) (string, <-chan *dns.Msg) {
+	t.Helper()
+
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("ListenPacket: %v", err)
+	}
+
+	received := make(chan *dns.Msg, 4)
+	ready := make(chan struct{})
+	server := &dns.Server{
+		PacketConn:        pc,
+		NotifyStartedFunc: func() { close(ready) },
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+			received <- r.Copy()
+			resp := new(dns.Msg)
+			resp.SetReply(r)
+			for _, q := range r.Question {
+				if q.Qtype != dns.TypeA {
+					continue
+				}
+				rr, err := dns.NewRR(fmt.Sprintf("%s 60 IN A 192.0.2.42", q.Name))
+				if err == nil {
+					resp.Answer = append(resp.Answer, rr)
+				}
+			}
+			_ = w.WriteMsg(resp)
+		}),
+	}
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.ActivateAndServe() }()
+	select {
+	case <-ready:
+	case err := <-serveErr:
+		t.Fatalf("DNS test server failed to start: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for DNS test server to start")
+	}
+
+	t.Cleanup(func() {
+		_ = server.Shutdown()
+		select {
+		case err := <-serveErr:
+			if err != nil {
+				t.Errorf("DNS test server exited with error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("timed out waiting for DNS test server shutdown")
+		}
+	})
+
+	return pc.LocalAddr().String(), received
+}
+
+func TestHandleLookupRecursionDesiredFlag(t *testing.T) {
+	addr, received := startRecordingUDPDNSServer(t)
+
+	tests := []struct {
+		name   string
+		flags  map[string]any
+		wantRD bool
+		wantAD bool
+	}{
+		{
+			name:   "rd omitted with no other flags defaults to true",
+			flags:  map[string]any{},
+			wantRD: true,
+		},
+		{
+			name: "explicit rd false with all other flags false stays false",
+			flags: map[string]any{
+				"rd": false,
+				"aa": false,
+				"ad": false,
+				"cd": false,
+				"z":  false,
+				"do": false,
+			},
+			wantRD: false,
+		},
+		{
+			name: "explicit rd true stays true",
+			flags: map[string]any{
+				"rd": true,
+				"aa": false,
+				"ad": false,
+				"cd": false,
+				"z":  false,
+				"do": false,
+			},
+			wantRD: true,
+		},
+		{
+			name: "explicit rd false with ad true stays false",
+			flags: map[string]any{
+				"rd": false,
+				"ad": true,
+			},
+			wantRD: false,
+			wantAD: true,
+		},
+		{
+			name: "rd omitted with ad true defaults to true",
+			flags: map[string]any{
+				"ad": true,
+			},
+			wantRD: true,
+			wantAD: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := map[string]any{
+				"query":       []string{"example.test."},
+				"type":        []string{"A"},
+				"nameservers": []string{addr},
+				"timeout":     2,
+			}
+			for k, v := range tt.flags {
+				body[k] = v
+			}
+
+			payload, err := json.Marshal(body)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			testApp := app.New(logger, nil, "test")
+			req := httptest.NewRequest(http.MethodPost, "/api/lookup/", bytes.NewReader(payload))
+			recorder := httptest.NewRecorder()
+			wrap(testApp, handleLookup).ServeHTTP(recorder, req)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("API status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+			}
+
+			select {
+			case msg := <-received:
+				if msg.RecursionDesired != tt.wantRD {
+					t.Fatalf("outgoing DNS RD = %v, want %v", msg.RecursionDesired, tt.wantRD)
+				}
+				if msg.AuthenticatedData != tt.wantAD {
+					t.Fatalf("outgoing DNS AD = %v, want %v", msg.AuthenticatedData, tt.wantAD)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for DNS query")
+			}
+		})
+	}
+}
