@@ -136,11 +136,18 @@ func (app *App) OutputGlobalping(m *globalping.Measurement) error {
 		if err := table.Append([]string{getGlobalPingLocationText(&m.Results[i]), "", "", "", "", "", ""}); err != nil {
 			return fmt.Errorf("error adding location row: %w", err)
 		}
-		answers, err := globalping.DecodeDNSAnswers(m.Results[i].Result.AnswersRaw)
+		result := &m.Results[i].Result
+		resolver := result.Resolver
+		if errText := getGlobalPingErrorText(result); errText != "" {
+			if err := table.Append([]string{"", TerminalColorRed(errText), "", "", "", "", resolver}); err != nil {
+				return fmt.Errorf("error adding error row: %w", err)
+			}
+			continue
+		}
+		answers, err := globalping.DecodeDNSAnswers(result.AnswersRaw)
 		if err != nil {
 			return err
 		}
-		resolver := m.Results[i].Result.Resolver
 		for _, ans := range answers {
 			typOut := getColoredType(ans.Type)
 			output := []string{"", TerminalColorGreen(ans.Name), typOut, ans.Class, fmt.Sprintf("%ds", ans.TTL), ans.Value, resolver}
@@ -161,7 +168,14 @@ func (app *App) OutputGlobalpingShort(m *globalping.Measurement) error {
 		if _, err := fmt.Printf("%s\n", getGlobalPingLocationText(&m.Results[i])); err != nil {
 			return err
 		}
-		answers, err := globalping.DecodeDNSAnswers(m.Results[i].Result.AnswersRaw)
+		result := &m.Results[i].Result
+		if errText := getGlobalPingErrorText(result); errText != "" {
+			if _, err := fmt.Printf("%s\n", errText); err != nil {
+				return err
+			}
+			continue
+		}
+		answers, err := globalping.DecodeDNSAnswers(result.AnswersRaw)
 		if err != nil {
 			return err
 		}
@@ -175,8 +189,11 @@ func (app *App) OutputGlobalpingShort(m *globalping.Measurement) error {
 }
 
 type GlobalpingOutputResponse struct {
-	Location string             `json:"location"`
-	Answers  []resolvers.Answer `json:"answers"`
+	Location      string                   `json:"location"`
+	Answers       []resolvers.Answer       `json:"answers"`
+	Status        globalping.TestStatus    `json:"status,omitempty"`
+	FailureSource globalping.FailureSource `json:"failure_source,omitempty"`
+	Error         string                   `json:"error,omitempty"`
 }
 
 func (app *App) OutputGlobalpingJSON(m *globalping.Measurement) error {
@@ -188,11 +205,20 @@ func (app *App) OutputGlobalpingJSON(m *globalping.Measurement) error {
 	for i := range m.Results {
 		jsonOutput.Responses = append(jsonOutput.Responses, GlobalpingOutputResponse{})
 		jsonOutput.Responses[i].Location = getGlobalPingLocationText(&m.Results[i])
-		answers, err := globalping.DecodeDNSAnswers(m.Results[i].Result.AnswersRaw)
+		result := &m.Results[i].Result
+		if getGlobalPingErrorText(result) != "" {
+			jsonOutput.Responses[i].Status = result.Status
+			if result.Status == globalping.TestStatusFailed {
+				jsonOutput.Responses[i].FailureSource = result.FailureSource
+			}
+			jsonOutput.Responses[i].Error = strings.TrimSpace(result.RawOutput)
+			continue
+		}
+		answers, err := globalping.DecodeDNSAnswers(result.AnswersRaw)
 		if err != nil {
 			return err
 		}
-		resolver := m.Results[i].Result.Resolver
+		resolver := result.Resolver
 		for _, ans := range answers {
 			jsonOutput.Responses[i].Answers = append(jsonOutput.Responses[i].Answers, resolvers.Answer{
 				Name:       ans.Name,
@@ -244,6 +270,28 @@ func getGlobalPingLocationText(m *globalping.ProbeMeasurement) string {
 		m.Probe.Continent + ", " +
 		m.Probe.Network + " " +
 		"(AS" + fmt.Sprint(m.Probe.ASN) + ")"
+}
+
+// getGlobalPingErrorText returns the label for a failed or offline probe
+// result, or an empty string when its answers should be shown.
+func getGlobalPingErrorText(r *globalping.ProbeResult) string {
+	switch r.Status {
+	case globalping.TestStatusOffline:
+		return "Probe offline"
+	case globalping.TestStatusFailed:
+		switch r.FailureSource {
+		case globalping.FailureSourceTarget:
+			return "Target error"
+		case globalping.FailureSourceResolver:
+			return "Resolver error"
+		case globalping.FailureSourceInternal:
+			return "Internal error"
+		default:
+			return "Error"
+		}
+	default:
+		return ""
+	}
 }
 
 // parses the resolver string and returns the hostname, port, and protocol.
