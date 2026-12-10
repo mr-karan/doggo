@@ -292,6 +292,12 @@ func loadConfig() (*config, error) {
 		return nil, fmt.Errorf("--bufsize must be 0 or at least 512 (RFC 6891), got %d", bufsize)
 	}
 
+	if ecs := k.String("ecs"); ecs != "" {
+		if _, err := resolvers.ParseECS(ecs); err != nil {
+			return nil, fmt.Errorf("invalid --ecs: %w", err)
+		}
+	}
+
 	cfg.queryFlags = resolvers.QueryFlags{
 		AA: k.Bool("aa"),
 		AD: k.Bool("ad"),

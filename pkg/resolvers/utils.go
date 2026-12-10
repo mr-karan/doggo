@@ -82,7 +82,7 @@ func prepareMessages(q dns.Question, flags QueryFlags, ndots int, searchList []s
 				}
 
 				if flags.ECS != "" {
-					subnet, err := parseECS(flags.ECS)
+					subnet, err := ParseECS(flags.ECS)
 					if err == nil {
 						opt.Option = append(opt.Option, subnet)
 					}
@@ -165,9 +165,9 @@ func toUnicodeDomain(name string) string {
 	return unicodeName
 }
 
-// parseECS parses an EDNS Client Subnet string and returns an EDNS0_SUBNET option.
+// ParseECS parses an EDNS Client Subnet string and returns an EDNS0_SUBNET option.
 // Accepts formats like "192.0.2.0/24" or "2001:db8::/32".
-func parseECS(subnet string) (*dns.EDNS0_SUBNET, error) {
+func ParseECS(subnet string) (*dns.EDNS0_SUBNET, error) {
 	// Parse the CIDR notation
 	parts := strings.Split(subnet, "/")
 	if len(parts) != 2 {
@@ -178,8 +178,7 @@ func parseECS(subnet string) (*dns.EDNS0_SUBNET, error) {
 	prefix := parts[1]
 
 	// Parse the prefix length
-	var prefixLen int
-	_, err := fmt.Sscanf(prefix, "%d", &prefixLen)
+	prefixLen, err := strconv.Atoi(prefix)
 	if err != nil {
 		return nil, fmt.Errorf("invalid prefix length: %s", prefix)
 	}
@@ -191,9 +190,12 @@ func parseECS(subnet string) (*dns.EDNS0_SUBNET, error) {
 	}
 
 	// Determine if it's IPv4 or IPv6
-	family := uint16(1) // IPv4
+	family, maxPrefixLen := uint16(1), 32 // IPv4
 	if parsedIP.To4() == nil {
-		family = 2 // IPv6
+		family, maxPrefixLen = 2, 128 // IPv6
+	}
+	if prefixLen < 0 || prefixLen > maxPrefixLen {
+		return nil, fmt.Errorf("invalid prefix length: %s (must be 0-%d)", prefix, maxPrefixLen)
 	}
 
 	return &dns.EDNS0_SUBNET{
