@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,6 +167,115 @@ func TestHandleLookupUsesAndClosesHTTP3(t *testing.T) {
 			case <-connection.Context().Done():
 			case <-time.After(2 * time.Second):
 				t.Fatal("web handler returned without closing its HTTP/3 transport")
+			}
+		})
+	}
+}
+
+// startWebDOQServer answers every DNS over QUIC query with one A record.
+func startWebDOQServer(t *testing.T) string {
+	t.Helper()
+
+	bootstrap := httptest.NewTLSServer(http.NotFoundHandler())
+	tlsConfig := bootstrap.TLS.Clone()
+	bootstrap.Close()
+	tlsConfig.NextProtos = []string{"doq"}
+
+	listener, err := quic.ListenAddr("127.0.0.1:0", tlsConfig, nil)
+	if err != nil {
+		t.Fatalf("ListenAddr: %v", err)
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			conn, err := listener.Accept(context.Background())
+			if err != nil {
+				return
+			}
+			// A failed exchange shows up in the API response.
+			_ = answerDOQQuery(conn)
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-stopped
+	})
+	return "quic://" + listener.Addr().String()
+}
+
+func answerDOQQuery(conn *quic.Conn) error {
+	stream, err := conn.AcceptStream(conn.Context())
+	if err != nil {
+		return err
+	}
+	// RFC 9250 prefixes each message with its length in two bytes.
+	query, err := io.ReadAll(stream)
+	if err != nil {
+		return err
+	}
+	if len(query) < 2 {
+		return io.ErrUnexpectedEOF
+	}
+	var request dns.Msg
+	if err := request.Unpack(query[2:]); err != nil {
+		return err
+	}
+	response := new(dns.Msg)
+	response.SetReply(&request)
+	rr, err := dns.NewRR("example.test. 60 IN A 192.0.2.53")
+	if err != nil {
+		return err
+	}
+	response.Answer = append(response.Answer, rr)
+	packed, err := response.Pack()
+	if err != nil {
+		return err
+	}
+	if _, err := stream.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(packed))), packed...)); err != nil {
+		return err
+	}
+	return stream.Close()
+}
+
+func TestHandleLookupDOQTimeout(t *testing.T) {
+	nameserver := startWebDOQServer(t)
+
+	tests := []struct {
+		name    string
+		timeout any
+	}{
+		// The web UI sends no timeout.
+		{name: "omitted"},
+		{name: "set", timeout: 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := map[string]any{
+				"query":                      []string{"example.test."},
+				"type":                       []string{"A"},
+				"nameservers":                []string{nameserver},
+				"skip_hostname_verification": true,
+			}
+			if tt.timeout != nil {
+				body["timeout"] = tt.timeout
+			}
+			payload, err := json.Marshal(body)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			testApp := app.New(logger, nil, "test")
+			req := httptest.NewRequest(http.MethodPost, "/api/lookup/", bytes.NewReader(payload))
+			recorder := httptest.NewRecorder()
+			wrap(testApp, handleLookup).ServeHTTP(recorder, req)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("API status = %d, want 200; body: %s", recorder.Code, recorder.Body.String())
+			}
+			if !strings.Contains(recorder.Body.String(), "192.0.2.53") {
+				t.Fatalf("API response missing DoQ answer: %s", recorder.Body.String())
 			}
 		})
 	}
