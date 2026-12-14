@@ -162,9 +162,14 @@ func (r *DOQResolver) query(ctx context.Context, question dns.Question, flags Qu
 			return rsp, fmt.Errorf("unable to close quic stream: %w", err)
 		}
 
-		// Use a separate context with timeout for reading the response
-		readCtx, cancel := context.WithTimeout(ctx, r.resolverOptions.Timeout)
-		defer cancel()
+		// Use a separate context with timeout for reading the response.
+		// Without a timeout only ctx limits the read, as in the DoH resolver.
+		readCtx := ctx
+		if r.resolverOptions.Timeout > 0 {
+			var cancel context.CancelFunc
+			readCtx, cancel = context.WithTimeout(ctx, r.resolverOptions.Timeout)
+			defer cancel()
+		}
 
 		var buf []byte
 		errChan := make(chan error, 1)
