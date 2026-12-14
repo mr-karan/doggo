@@ -153,6 +153,19 @@ func TestPrepareMessagesEDNS(t *testing.T) {
 	}
 }
 
+func TestParseECS(t *testing.T) {
+	for _, subnet := range []string{"192.0.2.0/24", "192.0.2.1/32", "2001:db8::/32", "2001:db8::1/128", "0.0.0.0/0"} {
+		if _, err := ParseECS(subnet); err != nil {
+			t.Errorf("ParseECS(%q) = %v, want nil", subnet, err)
+		}
+	}
+	for _, subnet := range []string{"", "foo", "192.0.2.0", "192.0.2.0/abc", "192.0.2.0/24x", "192.0.2.0/33", "192.0.2.0/-1", "2001:db8::/129", "not-an-ip/24"} {
+		if _, err := ParseECS(subnet); err == nil {
+			t.Errorf("ParseECS(%q) = nil, want error", subnet)
+		}
+	}
+}
+
 func TestPrepareMessagesEDEUsesOPTWithoutEDEOption(t *testing.T) {
 	q := dns.Question{Name: "example.com.", Qtype: dns.TypeA, Qclass: dns.ClassINET}
 

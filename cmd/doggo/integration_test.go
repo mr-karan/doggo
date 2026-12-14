@@ -261,6 +261,22 @@ func TestHTTP3WithoutDOHNameserverFailsClearly(t *testing.T) {
 	}
 }
 
+func TestInvalidECSFailsClearly(t *testing.T) {
+	for _, ecs := range []string{"foo", "192.0.2.0/33"} {
+		stdout, stderr, exit := runDoggo(t,
+			"--ecs="+ecs,
+			"--nameserver=127.0.0.1",
+			"example.test",
+		)
+		if exit != 1 {
+			t.Fatalf("--ecs=%s: exit = %d, want 1\nstdout:\n%s\nstderr:\n%s", ecs, exit, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "invalid --ecs") {
+			t.Fatalf("--ecs=%s: output missing invalid --ecs error\nstdout:\n%s\nstderr:\n%s", ecs, stdout, stderr)
+		}
+	}
+}
+
 func TestCLIUsesHTTP3ForDOH(t *testing.T) {
 	serverURL := startDOHHTTP3Server(t, "example.test", "192.0.2.188")
 	stdout, stderr, exit := runDoggo(t,
