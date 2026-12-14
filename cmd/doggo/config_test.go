@@ -22,7 +22,8 @@ import (
 
 type recordingGlobalpingClient struct {
 	globalping.Client
-	request *globalping.MeasurementCreate
+	request     *globalping.MeasurementCreate
+	measurement *globalping.Measurement
 }
 
 func (c *recordingGlobalpingClient) CreateMeasurement(_ context.Context, request *globalping.MeasurementCreate) (*globalping.MeasurementCreateResponse, error) {
@@ -31,6 +32,9 @@ func (c *recordingGlobalpingClient) CreateMeasurement(_ context.Context, request
 }
 
 func (c *recordingGlobalpingClient) AwaitMeasurement(_ context.Context, _ string) (*globalping.Measurement, error) {
+	if c.measurement != nil {
+		return c.measurement, nil
+	}
 	return &globalping.Measurement{Status: globalping.MeasurementStatusFinished}, nil
 }
 
@@ -153,6 +157,35 @@ func TestGlobalpingReceivesNormalizedNumericRecordType(t *testing.T) {
 	}
 	if got := client.request.Options.Query.Type; got != "HTTPS" {
 		t.Fatalf("Globalping query type = %q, want HTTPS", got)
+	}
+}
+
+func TestGlobalpingExitCode(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		statuses []globalping.TestStatus
+		want     int
+	}{
+		{"all unavailable", []globalping.TestStatus{globalping.TestStatusFailed, globalping.TestStatusOffline}, 2},
+		{"mixed results", []globalping.TestStatus{globalping.TestStatusFailed, globalping.TestStatusFinished}, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			measurement := &globalping.Measurement{Status: globalping.MeasurementStatusFinished}
+			for _, status := range test.statuses {
+				result := globalping.ProbeResult{Status: status}
+				if status == globalping.TestStatusFinished {
+					result.AnswersRaw = []byte("[]")
+				}
+				measurement.Results = append(measurement.Results, globalping.ProbeMeasurement{Result: result})
+			}
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			a := app.New(logger, &recordingGlobalpingClient{measurement: measurement}, "test")
+			a.QueryFlags.QNames = []string{"example.test"}
+			a.QueryFlags.ShowJSON = true
+			if got := runGlobalping(&a, logger); got != test.want {
+				t.Errorf("Globalping exit code = %d, want %d", got, test.want)
+			}
+		})
 	}
 }
 

@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -220,5 +222,100 @@ func TestGlobalpingMeasurementPreservesBareResolver(t *testing.T) {
 	}
 	if got := client.request.Options.Protocol; got != "udp" {
 		t.Fatalf("Options.Protocol = %q, want udp", got)
+	}
+}
+
+func TestOutputGlobalpingFailedResults(t *testing.T) {
+	probe := func(city string, result globalping.ProbeResult) globalping.ProbeMeasurement {
+		return globalping.ProbeMeasurement{
+			Probe:  globalping.ProbeDetails{City: city, Country: "DE", Continent: "EU", Network: "Net", ASN: 1},
+			Result: result,
+		}
+	}
+	m := &globalping.Measurement{
+		Status: globalping.MeasurementStatusFinished,
+		Results: []globalping.ProbeMeasurement{
+			probe("Finished", globalping.ProbeResult{
+				Status:     globalping.TestStatusFinished,
+				Resolver:   "1.1.1.1",
+				AnswersRaw: json.RawMessage(`[{"name":"example.com.","type":"A","class":"IN","ttl":60,"value":"192.0.2.1"}]`),
+			}),
+			probe("Target", globalping.ProbeResult{Status: globalping.TestStatusFailed, FailureSource: globalping.FailureSourceTarget, RawOutput: "target failed\n"}),
+			probe("Resolver", globalping.ProbeResult{Status: globalping.TestStatusFailed, FailureSource: globalping.FailureSourceResolver, RawOutput: "resolver failed"}),
+			probe("Internal", globalping.ProbeResult{Status: globalping.TestStatusFailed, FailureSource: globalping.FailureSourceInternal, RawOutput: "internal failed"}),
+			probe("Unknown", globalping.ProbeResult{Status: globalping.TestStatusFailed, FailureSource: "other", RawOutput: "unknown failed"}),
+			probe("Missing", globalping.ProbeResult{Status: globalping.TestStatusFailed, RawOutput: "missing failed"}),
+			probe("Offline", globalping.ProbeResult{Status: globalping.TestStatusOffline, FailureSource: globalping.FailureSourceTarget, RawOutput: "probe offline"}),
+		},
+	}
+	rows := []struct{ location, table, short string }{
+		{"Finished, DE, EU, Net (AS1)", "example.com. A IN 60s 192.0.2.1 1.1.1.1", "192.0.2.1"},
+		{"Target, DE, EU, Net (AS1)", "Target error", "Target error"},
+		{"Resolver, DE, EU, Net (AS1)", "Resolver error", "Resolver error"},
+		{"Internal, DE, EU, Net (AS1)", "Internal error", "Internal error"},
+		{"Unknown, DE, EU, Net (AS1)", "Error", "Error"},
+		{"Missing, DE, EU, Net (AS1)", "Error", "Error"},
+		{"Offline, DE, EU, Net (AS1)", "Probe offline", "Probe offline"},
+	}
+	wantTable := []string{"LOCATION NAME TYPE CLASS TTL ADDRESS NAMESERVER"}
+	var wantShort strings.Builder
+	for _, row := range rows {
+		wantTable = append(wantTable, row.location, row.table)
+		wantShort.WriteString(row.location + "\n" + row.short + "\n")
+	}
+	a := &App{}
+
+	var err error
+	table := captureColorOutput(t, func() { err = a.OutputGlobalping(m) })
+	if err != nil {
+		t.Fatalf("OutputGlobalping() error = %v", err)
+	}
+	var gotTable []string
+	for _, line := range strings.Split(strings.TrimSpace(table), "\n") {
+		gotTable = append(gotTable, strings.Join(strings.Fields(line), " "))
+	}
+	if !slices.Equal(gotTable, wantTable) {
+		t.Errorf("table output =\n%s\nwant rows:\n%s", table, strings.Join(wantTable, "\n"))
+	}
+
+	short := captureStdout(t, func() { err = a.OutputGlobalpingShort(m) })
+	if err != nil {
+		t.Fatalf("OutputGlobalpingShort() error = %v", err)
+	}
+	if short != wantShort.String() {
+		t.Errorf("short output =\n%s\nwant:\n%s", short, wantShort.String())
+	}
+
+	out := captureStdout(t, func() { err = a.OutputGlobalpingJSON(m) })
+	if err != nil {
+		t.Fatalf("OutputGlobalpingJSON() error = %v", err)
+	}
+	var got struct {
+		Responses []map[string]any `json:"responses"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v\n%s", err, out)
+	}
+	want := []map[string]any{
+		{"status": nil, "failure_source": nil, "error": nil},
+		{"status": "failed", "failure_source": "target", "error": "target failed"},
+		{"status": "failed", "failure_source": "resolver", "error": "resolver failed"},
+		{"status": "failed", "failure_source": "internal", "error": "internal failed"},
+		{"status": "failed", "failure_source": "other", "error": "unknown failed"},
+		{"status": "failed", "failure_source": nil, "error": "missing failed"},
+		{"status": "offline", "failure_source": nil, "error": "probe offline"},
+	}
+	if len(got.Responses) != len(want) {
+		t.Fatalf("got %d responses, want %d", len(got.Responses), len(want))
+	}
+	for i, fields := range want {
+		for key, value := range fields {
+			if got.Responses[i][key] != value {
+				t.Errorf("responses[%d][%q] = %v, want %v", i, key, got.Responses[i][key], value)
+			}
+		}
+	}
+	if answers, _ := got.Responses[0]["answers"].([]any); len(answers) != 1 {
+		t.Errorf("finished response answers = %v, want 1 answer", got.Responses[0]["answers"])
 	}
 }

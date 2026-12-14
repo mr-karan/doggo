@@ -80,23 +80,7 @@ func main() {
 			logger.Error("--source cannot be combined with --gp-from: a local bind cannot affect a remote Globalping probe")
 			os.Exit(exitGenericFailure)
 		}
-		res, err := app.GlobalpingMeasurement()
-		if err != nil {
-			logger.Error("Error fetching globalping measurement", "error", err)
-			os.Exit(2)
-		}
-		if app.QueryFlags.ShowJSON {
-			err = app.OutputGlobalpingJSON(res)
-		} else if app.QueryFlags.ShortOutput {
-			err = app.OutputGlobalpingShort(res)
-		} else {
-			err = app.OutputGlobalping(res)
-		}
-		if err != nil {
-			logger.Error("Error outputting globalping measurement", "error", err)
-			os.Exit(2)
-		}
-		return
+		os.Exit(runGlobalping(app, logger))
 	}
 
 	if cfg.reverseLookup {
@@ -126,6 +110,34 @@ func main() {
 		logger.Debug("Error closing resolvers", "error", err)
 	}
 	outputResults(app, responses, lookupErrors)
+}
+
+func runGlobalping(app *app.App, logger *slog.Logger) int {
+	res, err := app.GlobalpingMeasurement()
+	if err != nil {
+		logger.Error("Error fetching globalping measurement", "error", err)
+		return 2
+	}
+	if app.QueryFlags.ShowJSON {
+		err = app.OutputGlobalpingJSON(res)
+	} else if app.QueryFlags.ShortOutput {
+		err = app.OutputGlobalpingShort(res)
+	} else {
+		err = app.OutputGlobalping(res)
+	}
+	if err != nil {
+		logger.Error("Error outputting globalping measurement", "error", err)
+		return 2
+	}
+	for _, probe := range res.Results {
+		if probe.Result.Status != globalping.TestStatusFailed && probe.Result.Status != globalping.TestStatusOffline {
+			return 0
+		}
+	}
+	if len(res.Results) > 0 {
+		return 2
+	}
+	return 0
 }
 
 // runTrace executes --trace mode and returns the process exit code. It
