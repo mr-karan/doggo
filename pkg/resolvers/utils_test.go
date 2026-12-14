@@ -205,6 +205,31 @@ func TestPrepareMessagesEDEUsesOPTWithoutEDEOption(t *testing.T) {
 	}
 }
 
+func TestParseMessagePreservesCookieHex(t *testing.T) {
+	const cookie = "0123456789abcdef0011223344556677"
+	msg := new(dns.Msg)
+	msg.Response = true
+	msg.SetEdns0(1232, false)
+	msg.IsEdns0().Option = []dns.EDNS0{&dns.EDNS0_COOKIE{Cookie: cookie}}
+
+	wire, err := msg.Pack()
+	if err != nil {
+		t.Fatalf("packing DNS response: %v", err)
+	}
+	var decoded dns.Msg
+	if err := decoded.Unpack(wire); err != nil {
+		t.Fatalf("unpacking DNS response: %v", err)
+	}
+
+	response := parseMessage(&decoded, time.Millisecond, "127.0.0.1:53")
+	if response.Edns == nil {
+		t.Fatal("missing EDNS metadata")
+	}
+	if got := response.Edns.Cookie; got != cookie {
+		t.Fatalf("EDNS cookie = %q, want %q", got, cookie)
+	}
+}
+
 func TestParseEdnsExtendedErrors(t *testing.T) {
 	tests := []struct {
 		name             string

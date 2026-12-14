@@ -239,7 +239,7 @@ func parseEdns(msg *dns.Msg) *EdnsInfo {
 				}
 			}
 		case *dns.EDNS0_COOKIE:
-			edns.Cookie = fmt.Sprintf("%x", o.Cookie)
+			edns.Cookie = o.Cookie
 		case *dns.EDNS0_SUBNET:
 			edns.Subnet = fmt.Sprintf("%s/%d", o.Address.String(), o.SourceNetmask)
 			edns.SubnetScope = o.SourceScope
