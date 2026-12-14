@@ -4,10 +4,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/miekg/dns"
 	"github.com/mr-karan/doggo/pkg/models"
 )
 
@@ -363,4 +365,65 @@ func TestPrimaryQueryNamesConvertsIDNA(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("primaryQueryNames IDNA = %v, want %v", got, want)
 	}
+}
+
+func TestClosestZoneConvertsIDNA(t *testing.T) {
+	const zone = "xn--bcher-kva.example."
+
+	// The server knows zone and its parent. Like a recursive resolver, it
+	// returns the parent's SOA for any other name.
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("ListenPacket: %v", err)
+	}
+	ready := make(chan struct{})
+	server := &dns.Server{
+		PacketConn:        conn,
+		NotifyStartedFunc: func() { close(ready) },
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+			response := new(dns.Msg)
+			response.SetReply(req)
+			apex := zone
+			if !dns.IsSubDomain(zone, req.Question[0].Name) {
+				response.Rcode = dns.RcodeNameError
+				apex = "example."
+			}
+			response.Ns = []dns.RR{&dns.SOA{
+				Hdr:  dns.RR_Header{Name: apex, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+				Ns:   "ns.example.",
+				Mbox: "hostmaster.example.",
+			}}
+			_ = w.WriteMsg(response)
+		}),
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = server.ActivateAndServe()
+	}()
+	<-ready
+	t.Cleanup(func() {
+		_ = server.Shutdown()
+		<-stopped
+	})
+
+	app := newTestApp()
+	for _, name := range []string{"bücher.example.", "www.bücher.example.", "xn--bcher-kva.example."} {
+		t.Run(name, func(t *testing.T) {
+			got, err := app.closestZone(new(dns.Client), conn.LocalAddr().String(), name)
+			if err != nil {
+				t.Fatalf("closestZone: %v", err)
+			}
+			if got != zone {
+				t.Fatalf("closestZone(%q) = %q, want %q", name, got, zone)
+			}
+		})
+	}
+
+	t.Run("invalid name", func(t *testing.T) {
+		got, err := app.closestZone(new(dns.Client), conn.LocalAddr().String(), "xn--example-.example.")
+		if err == nil {
+			t.Fatalf("closestZone = %q, want an error", got)
+		}
+	})
 }
