@@ -1,6 +1,7 @@
 package resolvers
 
 import (
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -70,8 +71,7 @@ func prepareMessages(q dns.Question, flags QueryFlags, ndots int, searchList []s
 				}
 
 				if flags.Cookie {
-					cookie := &dns.EDNS0_COOKIE{}
-					opt.Option = append(opt.Option, cookie)
+					opt.Option = append(opt.Option, newCookieOption())
 				}
 
 				if flags.Padding {
@@ -100,6 +100,14 @@ func prepareMessages(q dns.Question, flags QueryFlags, ndots int, searchList []s
 	}
 
 	return messages
+}
+
+// newCookieOption returns a COOKIE option with a new random Client Cookie of
+// 8 bytes, the length RFC 7873 requires.
+func newCookieOption() *dns.EDNS0_COOKIE {
+	cookie := make([]byte, 8)
+	_, _ = rand.Read(cookie) // never returns an error
+	return &dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: hex.EncodeToString(cookie)}
 }
 
 // NameList returns all of the names that should be queried based on the
