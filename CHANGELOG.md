@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-14
+
+### Added
+
+- Publish native Windows ARM64 CLI binaries.
+- Report why Globalping probes fail or go offline. Keep the diagnostic output and exit with code 2 when every probe is unavailable.
+
+### Fixed
+
+- Preserve the selected DNS resolver in Globalping queries and reject transports Globalping does not support.
+- Report invalid socket writes as DNS lookup errors so answers from other resolvers remain available.
+- Retry truncated DNSCrypt replies over TCP and propagate cancellation to in-flight DNSCrypt exchanges.
+- Include the DNS response status on answer records and display EDNS cookies as hex.
+- Reject malformed EDNS Client Subnet values before running a CLI lookup.
+- Preserve `rd: false` in web lookups and allow DNS over QUIC lookups that omit a timeout.
+
+### Security
+
+- Update Go to 1.27.5, `golang.org/x/net` to 0.64.0, and Brotli to 1.2.7 to fix vulnerabilities reported by `govulncheck`.
+
 ## [1.4.2] - 2026-10-22
 
 ### Changed
@@ -84,7 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Older release notes are available on the [GitHub releases page](https://github.com/mr-karan/doggo/releases).
 
-[Unreleased]: https://github.com/mr-karan/doggo/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/mr-karan/doggo/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/mr-karan/doggo/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/mr-karan/doggo/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/mr-karan/doggo/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/mr-karan/doggo/compare/v1.3.0...v1.4.0
