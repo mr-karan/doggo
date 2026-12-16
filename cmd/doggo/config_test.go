@@ -285,6 +285,19 @@ func TestConfigFileFromDotfileFallback(t *testing.T) {
 	}
 }
 
+func TestConfigFileFromHomeDotConfig(t *testing.T) {
+	_, home := isolateConfigEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("USERPROFILE", home)    // home dir on Windows
+	t.Setenv("AppData", t.TempDir()) // user config dir on Windows
+	writeXDGConfig(t, filepath.Join(home, ".config"), "strategy = \"random\"\n")
+
+	k := loadTestConfig(t)
+	if got := k.String("strategy"); got != "random" {
+		t.Errorf("strategy = %q, want %q", got, "random")
+	}
+}
+
 func TestEnvOverridesConfigFile(t *testing.T) {
 	xdg, _ := isolateConfigEnv(t)
 	writeXDGConfig(t, xdg, `strategy = "first"`)
