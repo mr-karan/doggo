@@ -218,6 +218,52 @@ func TestPrepareMessagesEDEUsesOPTWithoutEDEOption(t *testing.T) {
 	}
 }
 
+func TestCookieOptionHoldsNewClientCookie(t *testing.T) {
+	q := dns.Question{Name: "example.com.", Qtype: dns.TypeA, Qclass: dns.ClassINET}
+	flags := QueryFlags{Cookie: true}
+
+	tests := []struct {
+		name  string
+		build func() *dns.Msg
+	}{
+		{name: "lookup", build: func() *dns.Msg { return &prepareMessages(q, flags, 1, nil)[0] }},
+		{name: "trace", build: func() *dns.Msg {
+			return (&tracer{opts: TraceOptions{Flags: flags}}).buildAuthoritativeMessage(q)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var previous string
+			for range 2 {
+				wire, err := tt.build().Pack()
+				if err != nil {
+					t.Fatalf("packing DNS query: %v", err)
+				}
+				var decoded dns.Msg
+				if err := decoded.Unpack(wire); err != nil {
+					t.Fatalf("unpacking DNS query: %v", err)
+				}
+				opt := decoded.IsEdns0()
+				if opt == nil || len(opt.Option) != 1 {
+					t.Fatalf("OPT record = %v, want one option", opt)
+				}
+				cookie, ok := opt.Option[0].(*dns.EDNS0_COOKIE)
+				if !ok {
+					t.Fatalf("EDNS option = %T, want a cookie", opt.Option[0])
+				}
+				// RFC 7873 fixes the Client Cookie at 8 bytes, 16 hex digits.
+				if len(cookie.Cookie) != 16 {
+					t.Fatalf("Client Cookie = %q (%d bytes), want 8 bytes", cookie.Cookie, len(cookie.Cookie)/2)
+				}
+				if cookie.Cookie == previous {
+					t.Fatalf("Client Cookie %q was sent twice", cookie.Cookie)
+				}
+				previous = cookie.Cookie
+			}
+		})
+	}
+}
+
 func TestParseMessagePreservesCookieHex(t *testing.T) {
 	const cookie = "0123456789abcdef0011223344556677"
 	msg := new(dns.Msg)

@@ -41,7 +41,7 @@ EDNS (Extension Mechanisms for DNS) provides additional capabilities beyond basi
 
 ```
 --nsid      Request Name Server Identifier
---cookie    Request DNS Cookie for enhanced security
+--cookie    Send a DNS client cookie and show any cookie returned
 --padding   Request EDNS padding for privacy
 --ede       Enable EDNS to receive Extended DNS Errors
 --ecs       EDNS Client Subnet (e.g., '192.0.2.0/24')
@@ -73,7 +73,7 @@ EDNS (Extension Mechanisms for DNS) provides additional capabilities beyond basi
 
    This reveals how CDNs route traffic based on client location. Netflix will return different IP addresses for different regions!
 
-3. **DNS Cookie** - Enhanced security against spoofing:
+3. **DNS Cookie** - Request and display the nameserver's cookie:
    ```bash
    doggo example.com --cookie @1.1.1.1
    ```

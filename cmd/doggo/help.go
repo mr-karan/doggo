@@ -177,7 +177,7 @@ func renderCustomHelp() {
 		},
 		"EdnsOptions": []Option{
 			{"--nsid", "Request Name Server Identifier (NSID) to identify the nameserver."},
-			{"--cookie", "Request DNS Cookie for enhanced security and protection against spoofing."},
+			{"--cookie", "Send a DNS client cookie and show any cookie returned."},
 			{"--padding", "Request EDNS padding for privacy. Helps mitigate traffic analysis attacks."},
 			{"--ede", "Enable EDNS to receive Extended DNS Errors with detailed error information."},
 			{"--ecs=SUBNET", "EDNS Client Subnet (e.g., '192.0.2.0/24' or '2001:db8::/32'). Send client subnet for geo-aware responses."},

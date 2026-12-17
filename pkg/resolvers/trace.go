@@ -1002,7 +1002,7 @@ func (t *tracer) buildAuthoritativeMessage(question dns.Question) *dns.Msg {
 				opt.Option = append(opt.Option, &dns.EDNS0_NSID{})
 			}
 			if flags.Cookie {
-				opt.Option = append(opt.Option, &dns.EDNS0_COOKIE{})
+				opt.Option = append(opt.Option, newCookieOption())
 			}
 			if flags.Padding {
 				opt.Option = append(opt.Option, &dns.EDNS0_PADDING{Padding: make([]byte, 128)})

@@ -230,7 +230,7 @@ These examples showcase how to combine different features for powerful DNS query
     - Others like Cloudflare use **Anycast** (same IPs globally, routing happens at network level)
     - ECS lets you test this without actually traveling!
 
-25. Use DNS Cookie for enhanced security:
+25. Request and display a DNS Cookie:
 
     ```bash
     doggo example.com --cookie @1.1.1.1
