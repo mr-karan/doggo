@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
-	"github.com/mr-karan/doggo/pkg/models"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
@@ -214,27 +213,13 @@ func (r *DOHResolver) query(ctx context.Context, question dns.Question, flags Qu
 			r.resolverOptions.Logger.Debug("Error closing DOH response body", "error", err)
 		}
 
-		err = msg.Unpack(body)
-		if err != nil {
+		var reply dns.Msg
+		if err := reply.Unpack(body); err != nil {
 			return rsp, err
 		}
-		// pack questions in output.
-		for _, q := range msg.Question {
-			ques := Question{
-				Name:  q.Name,
-				Class: dns.ClassToString[q.Qclass],
-				Type:  models.RecordTypeString(q.Qtype),
-			}
-			rsp.Questions = append(rsp.Questions, ques)
-		}
-		// get the authorities and answers.
-		output := parseMessage(&msg, rtt, r.server)
-		rsp.Authorities = output.Authorities
-		rsp.Answers = output.Answers
-		rsp.Additional = output.Additional
-		rsp.Edns = mergeEdnsInfo(rsp.Edns, output.Edns)
+		rsp.setReply(msg.Question, &reply, rtt, r.server)
 
-		if len(output.Answers) > 0 || msg.Rcode == dns.RcodeSuccess {
+		if len(rsp.Answers) > 0 || reply.Rcode == dns.RcodeSuccess {
 			// stop iterating the searchlist.
 			break
 		}

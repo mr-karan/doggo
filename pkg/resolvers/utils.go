@@ -303,10 +303,28 @@ func mergeEdnsInfo(accumulated, latest *EdnsInfo) *EdnsInfo {
 	return &merged
 }
 
+func (r *Response) setReply(questions []dns.Question, msg *dns.Msg, rtt time.Duration, server string) {
+	next := parseMessage(msg, rtt, server)
+	next.Questions = r.Questions
+	for _, q := range questions {
+		next.Questions = append(next.Questions, Question{
+			Name:  q.Name,
+			Class: dns.ClassToString[q.Qclass],
+			Type:  models.RecordTypeString(q.Qtype),
+		})
+	}
+	next.Edns = mergeEdnsInfo(r.Edns, next.Edns)
+	*r = next
+}
+
 // parseMessage takes a `dns.Message` and returns a custom
 // Response data struct.
 func parseMessage(msg *dns.Msg, rtt time.Duration, server string) Response {
-	var resp Response
+	status := dns.RcodeToString[msg.Rcode]
+	if status == "" {
+		status = fmt.Sprintf("RCODE%d", msg.Rcode)
+	}
+	resp := Response{Status: status, Nameserver: server}
 	timeTaken := fmt.Sprintf("%dms", rtt.Milliseconds())
 
 	// Parse EDNS0 options if present
@@ -343,7 +361,7 @@ func parseMessage(msg *dns.Msg, rtt time.Duration, server string) Response {
 			MName:      mname,
 			Nameserver: server,
 			RTT:        timeTaken,
-			Status:     dns.RcodeToString[msg.Rcode],
+			Status:     status,
 		}
 		resp.Authorities = append(resp.Authorities, auth)
 	}
@@ -361,7 +379,7 @@ func parseMessage(msg *dns.Msg, rtt time.Duration, server string) Response {
 				Address:    parts[len(parts)-1],
 				RTT:        timeTaken,
 				Nameserver: server,
-				Status:     dns.RcodeToString[msg.Rcode],
+				Status:     status,
 			}
 		)
 
@@ -386,7 +404,7 @@ func parseMessage(msg *dns.Msg, rtt time.Duration, server string) Response {
 			Address:    parts[len(parts)-1],
 			RTT:        timeTaken,
 			Nameserver: server,
-			Status:     dns.RcodeToString[msg.Rcode],
+			Status:     status,
 		}
 		resp.Additional = append(resp.Additional, ans)
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/miekg/dns"
 	"github.com/mr-karan/doggo/internal/app"
+	"github.com/mr-karan/doggo/pkg/resolvers"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
@@ -276,6 +277,15 @@ func TestHandleLookupDOQTimeout(t *testing.T) {
 			}
 			if !strings.Contains(recorder.Body.String(), "192.0.2.53") {
 				t.Fatalf("API response missing DoQ answer: %s", recorder.Body.String())
+			}
+			var response struct {
+				Data []resolvers.Response `json:"data"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if len(response.Data) != 1 || response.Data[0].Status != "NOERROR" || response.Data[0].Nameserver != strings.TrimPrefix(nameserver, "quic://") {
+				t.Fatalf("API response missing DoQ status or nameserver: %s", recorder.Body.String())
 			}
 		})
 	}
