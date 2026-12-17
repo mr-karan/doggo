@@ -708,6 +708,11 @@ func (app *App) loadAuthoritativeNameserver(domain string) error {
 // the closest enclosing zone, returning that zone's apex as an FQDN.
 func (app *App) closestZone(c *dns.Client, resolver, candidate string) (string, error) {
 	domain := candidate
+	// Query the punycode form of an IDN, as PrepareQuestions does.
+	candidate, err := idna.ToASCII(domain)
+	if err != nil {
+		return "", fmt.Errorf("converting domain name %q to ASCII: %w", domain, err)
+	}
 	for {
 		m := new(dns.Msg)
 		m.SetQuestion(candidate, dns.TypeSOA)
