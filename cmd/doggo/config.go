@@ -112,16 +112,21 @@ func resolveConfigPath(f *flag.FlagSet) (string, bool) {
 // defaultConfigPaths lists config file locations in search order:
 // $XDG_CONFIG_HOME/doggo/config.toml, the OS user config dir
 // (~/.config/doggo/config.toml on Linux, ~/Library/Application Support on
-// macOS, %AppData% on Windows), and ~/.doggo.toml.
+// macOS, %AppData% on Windows), ~/.config/doggo/config.toml on every OS unless
+// XDG_CONFIG_HOME is set, and ~/.doggo.toml.
 func defaultConfigPaths() []string {
 	var paths []string
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+	xdg := os.Getenv("XDG_CONFIG_HOME")
+	if xdg != "" {
 		paths = append(paths, filepath.Join(xdg, "doggo", "config.toml"))
 	}
 	if dir, err := os.UserConfigDir(); err == nil {
 		paths = append(paths, filepath.Join(dir, "doggo", "config.toml"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
+		if xdg == "" {
+			paths = append(paths, filepath.Join(home, ".config", "doggo", "config.toml"))
+		}
 		paths = append(paths, filepath.Join(home, ".doggo.toml"))
 	}
 	return paths

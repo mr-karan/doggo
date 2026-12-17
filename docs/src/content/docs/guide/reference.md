@@ -213,7 +213,8 @@ The config file is resolved in the following order (first match wins):
 1. `--config=PATH` flag
 2. `DOGGO_CONFIG` environment variable
 3. `$XDG_CONFIG_HOME/doggo/config.toml` (or the OS user config dir: `~/Library/Application Support/doggo/config.toml` on macOS, `%AppData%\doggo\config.toml` on Windows)
-4. `~/.doggo.toml`
+4. `~/.config/doggo/config.toml`, unless `XDG_CONFIG_HOME` is set
+5. `~/.doggo.toml`
 
 A missing file at a default location is silently ignored. A file requested explicitly via `--config` or `DOGGO_CONFIG` that is missing or malformed is an error.
 
