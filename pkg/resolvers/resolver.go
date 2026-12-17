@@ -82,6 +82,8 @@ type Response struct {
 	Answers     []Answer    `json:"answers"`
 	Authorities []Authority `json:"authorities"`
 	Questions   []Question  `json:"questions"`
+	Status      string      `json:"status,omitempty"`
+	Nameserver  string      `json:"nameserver,omitempty"`
 	Additional  []Answer    `json:"additional,omitempty"`
 	Edns        *EdnsInfo   `json:"edns,omitempty"`
 }

@@ -86,12 +86,16 @@ func startDNSServer(t *testing.T, domain, answer string) (string, func()) {
 		}
 		_ = w.WriteMsg(m)
 	})
+	return startUDPTestDNS(t, mux)
+}
 
+func startUDPTestDNS(t *testing.T, handler dns.Handler) (string, func()) {
+	t.Helper()
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
 	if err != nil {
 		t.Fatalf("ListenUDP: %v", err)
 	}
-	srv := &dns.Server{PacketConn: conn, Handler: mux}
+	srv := &dns.Server{PacketConn: conn, Handler: handler}
 	ready := make(chan struct{})
 	srv.NotifyStartedFunc = func() { close(ready) }
 
@@ -109,6 +113,43 @@ func startDNSServer(t *testing.T, domain, answer string) (string, func()) {
 	return conn.LocalAddr().String(), func() {
 		_ = srv.Shutdown()
 	}
+}
+
+func TestRefusedDNSResponse(t *testing.T) {
+	const name = "refused.test."
+	server, stop := startUDPTestDNS(t, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetRcode(req, dns.RcodeRefused)
+		_ = w.WriteMsg(m)
+	}))
+	t.Cleanup(stop)
+
+	t.Run("table", func(t *testing.T) {
+		stdout, stderr, exit := runDoggo(t, name, "A", "@"+server, "--time")
+		if exit != 0 || !strings.Contains(stdout, "REFUSED") || !strings.Contains(stdout, server) || !strings.Contains(stdout, name) {
+			t.Fatalf("want a REFUSED row for %s from %s, got exit %d\nstdout: %s\nstderr: %s", name, server, exit, stdout, stderr)
+		}
+	})
+
+	t.Run("json", func(t *testing.T) {
+		stdout, stderr, exit := runDoggo(t, name, "A", "@"+server, "--json")
+		if exit != 0 {
+			t.Fatalf("exit = %d\nstdout: %s\nstderr: %s", exit, stdout, stderr)
+		}
+		var got struct {
+			Responses []struct {
+				Status     string            `json:"status"`
+				Nameserver string            `json:"nameserver"`
+				Answers    []json.RawMessage `json:"answers"`
+			} `json:"responses"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Responses) != 1 || got.Responses[0].Status != "REFUSED" || got.Responses[0].Nameserver != server || len(got.Responses[0].Answers) != 0 {
+			t.Fatalf("want a REFUSED response from %s without answers, got %s", server, stdout)
+		}
+	})
 }
 
 // startDOHHTTP3Server starts a local HTTP/3-only DoH server. A successful CLI

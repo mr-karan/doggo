@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/fatih/color"
-	"github.com/miekg/dns"
 	"github.com/mr-karan/doggo/pkg/resolvers"
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/tw"
@@ -104,19 +103,11 @@ func (app *App) outputTerminal(rsp []resolvers.Response) error {
 		header = append(header, "Time Taken")
 	}
 
-	// Show output in case if it's not
-	// a NOERROR.
 	outputStatus := false
 	for _, r := range rsp {
-		for _, a := range r.Authorities {
-			if dns.StringToRcode[a.Status] != dns.RcodeSuccess {
-				outputStatus = true
-			}
-		}
-		for _, a := range r.Answers {
-			if dns.StringToRcode[a.Status] != dns.RcodeSuccess {
-				outputStatus = true
-			}
+		if r.Status != "" && r.Status != "NOERROR" {
+			outputStatus = true
+			break
 		}
 	}
 	if outputStatus {
@@ -127,6 +118,19 @@ func (app *App) outputTerminal(rsp []resolvers.Response) error {
 	table.Header(header...)
 
 	for _, r := range rsp {
+		if r.Status != "" && r.Status != "NOERROR" && len(r.Answers)+len(r.Authorities)+len(r.Additional) == 0 {
+			var q resolvers.Question
+			if len(r.Questions) > 0 {
+				q = r.Questions[len(r.Questions)-1]
+			}
+			row := []string{TerminalColorGreen(q.Name), getColoredType(q.Type), q.Class, "", "", r.Nameserver}
+			if app.QueryFlags.DisplayTimeTaken {
+				row = append(row, "")
+			}
+			if err := table.Append(append(row, TerminalColorRed(r.Status))); err != nil {
+				return fmt.Errorf("error adding response status row: %w", err)
+			}
+		}
 		for _, ans := range r.Answers {
 			typOut := getColoredType(ans.Type)
 			output := []string{TerminalColorGreen(ans.Name), typOut, ans.Class, ans.TTL, ans.Address, ans.Nameserver}

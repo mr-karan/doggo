@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
-	"github.com/mr-karan/doggo/pkg/models"
 )
 
 // ClassicResolver represents the config options for setting up a Resolver.
@@ -150,25 +149,9 @@ func (r *ClassicResolver) query(ctx context.Context, question dns.Question, flag
 			}
 		}
 
-		// Pack questions in output.
-		for _, q := range msg.Question {
-			ques := Question{
-				Name:  q.Name,
-				Class: dns.ClassToString[q.Qclass],
-				Type:  models.RecordTypeString(q.Qtype),
-			}
-			rsp.Questions = append(rsp.Questions, ques)
-		}
-		rtt := time.Since(now)
+		rsp.setReply(msg.Question, in, time.Since(now), r.server)
 
-		// Get the authorities and answers.
-		output := parseMessage(in, rtt, r.server)
-		rsp.Authorities = output.Authorities
-		rsp.Answers = output.Answers
-		rsp.Additional = output.Additional
-		rsp.Edns = mergeEdnsInfo(rsp.Edns, output.Edns)
-
-		if len(output.Answers) > 0 || in.Rcode == dns.RcodeSuccess {
+		if len(rsp.Answers) > 0 || in.Rcode == dns.RcodeSuccess {
 			// Stop iterating the searchlist.
 			break
 		}

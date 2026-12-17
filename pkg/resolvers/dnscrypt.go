@@ -8,7 +8,6 @@ import (
 
 	"github.com/ameshkov/dnscrypt/v2"
 	"github.com/miekg/dns"
-	"github.com/mr-karan/doggo/pkg/models"
 )
 
 // DNSCryptResolver represents the config options for setting up a Resolver.
@@ -99,25 +98,10 @@ func (r *DNSCryptResolver) query(ctx context.Context, question dns.Question, fla
 				return rsp, err
 			}
 		}
-		rtt := time.Since(now)
 
-		// pack questions in output.
-		for _, q := range msg.Question {
-			ques := Question{
-				Name:  q.Name,
-				Class: dns.ClassToString[q.Qclass],
-				Type:  models.RecordTypeString(q.Qtype),
-			}
-			rsp.Questions = append(rsp.Questions, ques)
-		}
-		// get the authorities and answers.
-		output := parseMessage(in, rtt, r.server)
-		rsp.Authorities = output.Authorities
-		rsp.Answers = output.Answers
-		rsp.Additional = output.Additional
-		rsp.Edns = mergeEdnsInfo(rsp.Edns, output.Edns)
+		rsp.setReply(msg.Question, in, time.Since(now), r.server)
 
-		if len(output.Answers) > 0 || in.Rcode == dns.RcodeSuccess {
+		if len(rsp.Answers) > 0 || in.Rcode == dns.RcodeSuccess {
 			// stop iterating the searchlist.
 			return rsp, nil
 		}
