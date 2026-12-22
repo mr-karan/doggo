@@ -562,6 +562,34 @@ func TestInvalidRecordTypesFailClearly(t *testing.T) {
 	})
 }
 
+func TestInvalidClassesFailClearly(t *testing.T) {
+	serverAddr, stop := startDNSServer(t, "class.test", "192.0.2.26")
+	defer stop()
+
+	tests := []struct {
+		name     string
+		extraEnv []string
+		args     []string
+		input    string
+	}{
+		{name: "class flag", args: []string{"--class", "BOGUS", "@" + serverAddr, "class.test", "A"}, input: "BOGUS"},
+		{name: "environment", extraEnv: []string{"DOGGO_CLASS=BOGUS"}, args: []string{"@" + serverAddr, "class.test", "A"}, input: "BOGUS"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stdout, stderr, exit := runDoggoEnv(t, test.extraEnv, test.args...)
+			if exit != 1 {
+				t.Fatalf("exit = %d, want 1\nstdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+			}
+			output := stdout + stderr
+			if !strings.Contains(output, "invalid DNS class") || !strings.Contains(output, test.input) {
+				t.Fatalf("output missing invalid DNS class error for %q\n%s", test.input, output)
+			}
+		})
+	}
+}
+
 func TestInvalidIDNExitsGenericFailure(t *testing.T) {
 	stdout, stderr, exit := runDoggo(t, "xn--example-.com")
 	if exit != 1 {

@@ -44,6 +44,14 @@ func (app *App) PrepareQuestions() error {
 		queryTypes[i] = queryType
 		normalizedTypes[i] = models.RecordTypeString(queryType)
 	}
+	queryClasses := make([]uint16, len(app.QueryFlags.QClasses))
+	for i, value := range app.QueryFlags.QClasses {
+		queryClass, ok := dns.StringToClass[strings.ToUpper(value)]
+		if !ok {
+			return fmt.Errorf("invalid DNS class %q: use a known class name (such as IN, CH, or HS)", value)
+		}
+		queryClasses[i] = queryClass
+	}
 	app.QueryFlags.QTypes = normalizedTypes
 
 	for _, n := range app.QueryFlags.QNames {
@@ -55,11 +63,11 @@ func (app *App) PrepareQuestions() error {
 		}
 
 		for _, queryType := range queryTypes {
-			for _, c := range app.QueryFlags.QClasses {
+			for _, queryClass := range queryClasses {
 				app.Questions = append(app.Questions, dns.Question{
 					Name:   asciiName,
 					Qtype:  queryType,
-					Qclass: dns.StringToClass[strings.ToUpper(c)],
+					Qclass: queryClass,
 				})
 			}
 		}
