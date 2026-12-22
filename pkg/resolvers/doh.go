@@ -181,7 +181,9 @@ func (r *DOHResolver) query(ctx context.Context, question dns.Question, flags Qu
 			if err != nil {
 				return rsp, err
 			}
-			url.RawQuery = fmt.Sprintf("dns=%v", base64.RawURLEncoding.EncodeToString(b))
+			query := url.Query()
+			query.Set("dns", base64.RawURLEncoding.EncodeToString(b))
+			url.RawQuery = query.Encode()
 
 			req, err = http.NewRequestWithContext(ctx, "GET", url.String(), nil)
 			if err != nil {
