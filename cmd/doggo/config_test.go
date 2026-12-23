@@ -160,6 +160,50 @@ func TestGlobalpingReceivesNormalizedNumericRecordType(t *testing.T) {
 	}
 }
 
+func TestGlobalpingReverseLookup(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		args       []string
+		wantTarget string // empty when no request may be sent
+	}{
+		{"IPv4", []string{"--reverse", "192.0.2.1"}, "192.0.2.1"},
+		{"IPv6", []string{"--reverse", "2001:db8::1"}, "2001:db8::1"},
+		{"types are replaced", []string{"--reverse", "192.0.2.1", "A", "MX"}, "192.0.2.1"},
+		{"not an address", []string{"--reverse", "example.com"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			isolateConfigEnv(t)
+			k, f := loadTestConfigFull(t, append(test.args, "--gp-from", "Germany")...)
+			client := &recordingGlobalpingClient{}
+			a := app.New(slog.New(slog.NewTextHandler(io.Discard, nil)), client, "test")
+			if err := k.Unmarshal("", &a.QueryFlags); err != nil {
+				t.Fatalf("k.Unmarshal: %v", err)
+			}
+			if err := loadNameservers(&a, k, f); err != nil {
+				t.Fatalf("loadNameservers: %v", err)
+			}
+
+			_, err := a.GlobalpingMeasurement()
+			if test.wantTarget == "" {
+				if err == nil || client.request != nil {
+					t.Fatalf("GlobalpingMeasurement: error = %v, request = %+v, want an error and no request", err, client.request)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GlobalpingMeasurement: %v", err)
+			}
+			var gotType string
+			if query := client.request.Options.Query; query != nil {
+				gotType = query.Type
+			}
+			if gotType != "PTR" || client.request.Target != test.wantTarget {
+				t.Fatalf("Globalping query = type %q, target %q, want type \"PTR\", target %q", gotType, client.request.Target, test.wantTarget)
+			}
+		})
+	}
+}
+
 func TestGlobalpingExitCode(t *testing.T) {
 	for _, test := range []struct {
 		name     string
