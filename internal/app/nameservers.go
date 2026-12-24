@@ -43,6 +43,10 @@ func (app *App) LoadNameservers() error {
 				app.Logger.Error("error parsing nameserver", "error", err)
 				return fmt.Errorf("error parsing nameserver: %s", srv)
 			}
+			// An empty host (`@$UNSET`, `tcp://`) would be dialled as localhost.
+			if nameserverHost(ns) == "" {
+				return fmt.Errorf("nameserver %q has no host", srv)
+			}
 			if ns.Address != "" && ns.Type != "" {
 				app.Nameservers = append(app.Nameservers, ns)
 				app.Logger.Debug("Added nameserver", "nameserver", ns)
