@@ -619,3 +619,218 @@ DNS configuration (for scoped queries)
 		t.Fatalf("nameservers = %v, want a single 10.0.0.2 entry", ns)
 	}
 }
+
+// issue283TailscaleScutil mirrors the macOS Tailscale MagicDNS layout from #283:
+// resolver #1 is a reachable Supplemental resolver (no domain line) carrying
+// the tailnet search domain, resolver #2 is the primary DHCP resolver with no
+// search domain, resolver #3 is the domain-scoped Supplemental resolver for
+// tail6b9dd8.ts.net., and resolver #4 is mDNS.
+const issue283TailscaleScutil = `
+DNS configuration
+
+resolver #1
+  search domain[0] : tail6b9dd8.ts.net
+  nameserver[0] : 100.100.100.100
+  if_index : 34 (utun12)
+  flags    : Supplemental, Request A records, Request AAAA records
+  reach    : 0x00000003 (Reachable,Transient Connection)
+  order    : 101200
+
+resolver #2
+  nameserver[0] : 1.1.1.1
+  nameserver[1] : 8.8.8.8
+  if_index : 14 (en0)
+  flags    : Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 200000
+
+resolver #3
+  domain   : tail6b9dd8.ts.net.
+  nameserver[0] : 100.100.100.100
+  if_index : 34 (utun12)
+  flags    : Supplemental, Request A records, Request AAAA records
+  reach    : 0x00000003 (Reachable,Transient Connection)
+  order    : 101201
+
+resolver #4
+  domain   : local
+  options  : mdns
+  timeout  : 5
+  flags    : Request A records
+  reach    : 0x00000000 (Not Reachable)
+  order    : 300000
+
+DNS configuration (for scoped queries)
+
+resolver #1
+  search domain[0] : scoped-only.lan
+  nameserver[0] : 1.1.1.1
+  if_index : 14 (en0)
+  flags    : Scoped, Request A records
+  reach    : 0x00000002 (Reachable)
+`
+
+func TestExtractServersAndSearchDomainsTailscaleMagicDNS(t *testing.T) {
+	resolvers, err := parseScutilOutput(issue283TailscaleScutil)
+	if err != nil {
+		t.Fatalf("parseScutilOutput error: %v", err)
+	}
+
+	// Default path (includeSupplemental=false):
+	// Supplemental resolver #1's search domain must be collected while its
+	// nameserver (100.100.100.100) remains excluded from general nameservers.
+	ns, search, err := extractServersAndSearchDomains(resolvers, false)
+	if err != nil {
+		t.Fatalf("extractServersAndSearchDomains(false) error: %v", err)
+	}
+	wantNS := []string{"1.1.1.1", "8.8.8.8"}
+	if !reflect.DeepEqual(ns, wantNS) {
+		t.Fatalf("default nameservers = %v, want %v", ns, wantNS)
+	}
+	wantSearch := []string{"tail6b9dd8.ts.net"}
+	if !reflect.DeepEqual(search, wantSearch) {
+		t.Fatalf("default search domains = %v, want %v", search, wantSearch)
+	}
+
+	// Expanding a short hostname with the collected search domain must match
+	// the domain-scoped MagicDNS resolver #3.
+	matchedNS, matchedDomains, ok := matchDomainNameservers([]string{"myhost." + search[0]}, resolvers)
+	if !ok {
+		t.Fatalf("expected myhost.%s to match domain resolver", search[0])
+	}
+	if !reflect.DeepEqual(matchedDomains, []string{"tail6b9dd8.ts.net"}) {
+		t.Fatalf("matched domains = %v, want [tail6b9dd8.ts.net]", matchedDomains)
+	}
+	if !reflect.DeepEqual(matchedNS, []DomainNameserver{{IP: "100.100.100.100"}}) {
+		t.Fatalf("matched nameservers = %v, want [100.100.100.100]", matchedNS)
+	}
+
+	// Internal strategy path (includeSupplemental=true):
+	// 100.100.100.100 is included, and search domains must not duplicate
+	// resolver #3's domain line (tail6b9dd8.ts.net.).
+	allNS, allSearch, err := extractServersAndSearchDomains(resolvers, true)
+	if err != nil {
+		t.Fatalf("extractServersAndSearchDomains(true) error: %v", err)
+	}
+	wantAllNS := []string{"100.100.100.100", "1.1.1.1", "8.8.8.8"}
+	if !reflect.DeepEqual(allNS, wantAllNS) {
+		t.Fatalf("all nameservers = %v, want %v", allNS, wantAllNS)
+	}
+	if !reflect.DeepEqual(allSearch, wantSearch) {
+		t.Fatalf("all search domains = %v, want %v", allSearch, wantSearch)
+	}
+}
+
+func TestAggregateSearchDomainsSkipsUnreachableMDNSAndDomainScoped(t *testing.T) {
+	const input = `
+DNS configuration
+
+resolver #1
+  search domain[0] : tail6b9dd8.ts.net
+  nameserver[0] : 100.100.100.100
+  flags    : Supplemental, Request A records, Request AAAA records
+  reach    : 0x00000003 (Reachable,Transient Connection)
+  order    : 101200
+
+resolver #2
+  search domain[0] : stale-vpn.internal
+  nameserver[0] : 10.99.0.1
+  flags    : Supplemental, Request A records
+  reach    : 0x00000000 (Not Reachable)
+  order    : 101300
+
+resolver #3
+  search domain[0] : transient-only.internal
+  nameserver[0] : 10.99.0.2
+  flags    : Supplemental, Request A records
+  reach    : 0x00000001 (Transient Connection)
+  order    : 101400
+
+resolver #4
+  nameserver[0] : 1.1.1.1
+  flags    : Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 200000
+
+resolver #5
+  domain   : corp.example
+  search domain[0] : domain-scoped-search.example
+  nameserver[0] : 10.10.0.1
+  flags    : Supplemental, Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 200100
+
+resolver #6
+  search domain[0] : mdns-search.local
+  options  : mdns
+  flags    : Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 300000
+
+DNS configuration (for scoped queries)
+`
+	resolvers, err := parseScutilOutput(input)
+	if err != nil {
+		t.Fatalf("parseScutilOutput error: %v", err)
+	}
+
+	ns, search, err := extractServersAndSearchDomains(resolvers, false)
+	if err != nil {
+		t.Fatalf("extractServersAndSearchDomains error: %v", err)
+	}
+	if !reflect.DeepEqual(ns, []string{"1.1.1.1"}) {
+		t.Fatalf("nameservers = %v, want [1.1.1.1]", ns)
+	}
+	wantSearch := []string{"tail6b9dd8.ts.net"}
+	if !reflect.DeepEqual(search, wantSearch) {
+		t.Fatalf("search domains = %v, want %v", search, wantSearch)
+	}
+}
+
+func TestAggregateSearchDomainsMultipleSupplementalDeduplicatesInOrder(t *testing.T) {
+	const input = `
+DNS configuration
+
+resolver #1
+  search domain[0] : tail6b9dd8.ts.net
+  search domain[1] : shared.internal
+  nameserver[0] : 100.100.100.100
+  flags    : Supplemental, Request A records
+  reach    : 0x00000003 (Reachable,Transient Connection)
+  order    : 101200
+
+resolver #2
+  search domain[0] : SHARED.INTERNAL.
+  search domain[1] : vpn2.corp
+  nameserver[0] : 10.20.0.1
+  flags    : Supplemental, Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 101300
+
+resolver #3
+  search domain[0] : home.lan
+  search domain[1] : tail6b9dd8.ts.net
+  nameserver[0] : 192.168.1.1
+  flags    : Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 200000
+
+DNS configuration (for scoped queries)
+`
+	resolvers, err := parseScutilOutput(input)
+	if err != nil {
+		t.Fatalf("parseScutilOutput error: %v", err)
+	}
+
+	ns, search, err := extractServersAndSearchDomains(resolvers, false)
+	if err != nil {
+		t.Fatalf("extractServersAndSearchDomains error: %v", err)
+	}
+	if !reflect.DeepEqual(ns, []string{"192.168.1.1"}) {
+		t.Fatalf("nameservers = %v, want [192.168.1.1]", ns)
+	}
+	wantSearch := []string{"tail6b9dd8.ts.net", "shared.internal", "vpn2.corp", "home.lan"}
+	if !reflect.DeepEqual(search, wantSearch) {
+		t.Fatalf("search domains = %v, want %v", search, wantSearch)
+	}
+}

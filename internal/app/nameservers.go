@@ -463,7 +463,20 @@ func nameserverHost(ns models.Nameserver) string {
 	return ns.Address
 }
 
+type (
+	serverConfigLoader      func() ([]string, int, []string, error)
+	domainNameserverMatcher func([]string) ([]config.DomainNameserver, []string, bool)
+)
+
 func (app *App) getDefaultServers() ([]models.Nameserver, int, []string, error) {
+	return app.getDefaultServersWith(config.GetDefaultServers, config.GetAllServers, config.MatchDomainNameservers)
+}
+
+func (app *App) getDefaultServersWith(
+	loadDefault serverConfigLoader,
+	loadAll serverConfigLoader,
+	matchDomain domainNameserverMatcher,
+) ([]models.Nameserver, int, []string, error) {
 	// On macOS, Supplemental/domain-specific scutil resolvers apply only to
 	// matching query names. Prefer those nameservers when a query falls under
 	// such a domain so the NAMESERVER column reports the resolver that was
@@ -476,10 +489,10 @@ func (app *App) getDefaultServers() ([]models.Nameserver, int, []string, error) 
 	// `doggo host` with search domain `foo.tld` on the supplemental resolver
 	// for foo.tld while `doggo host.example.com` (enough dots, tried bare
 	// first) is not hijacked by a search-list domain.
-	sysNdots, sysSearch := app.systemSearchDefaults()
+	sysNdots, sysSearch := systemSearchDefaultsWith(loadDefault)
 	ndots, search := app.effectiveSearchSettings(sysNdots, sysSearch)
 	if primaries := primaryQueryNames(app.QueryFlags.QNames, ndots, search); len(primaries) > 0 {
-		if matchedNS, domains, ok := config.MatchDomainNameservers(primaries); ok {
+		if matchedNS, domains, ok := matchDomain(primaries); ok {
 			app.Logger.Debug("Using macOS domain-specific resolver from scutil",
 				"matched_domains", domains,
 				"nameservers", matchedNS,
@@ -520,9 +533,9 @@ func (app *App) getDefaultServers() ([]models.Nameserver, int, []string, error) 
 	// strategy needs to see Supplemental/domain-scoped resolvers (e.g. a VPN or
 	// Tailscale split-DNS resolver), which GetDefaultServers hides, so it sources
 	// the broader GetAllServers list instead.
-	loadServers := config.GetDefaultServers
+	loadServers := loadDefault
 	if app.QueryFlags.Strategy == "internal" {
-		loadServers = config.GetAllServers
+		loadServers = loadAll
 	}
 
 	dnsServers, ndots, search, err := loadServers()
@@ -574,11 +587,11 @@ func (app *App) getDefaultServers() ([]models.Nameserver, int, []string, error) 
 	return servers, ndots, search, nil
 }
 
-// systemSearchDefaults returns ndots/search from the general system resolver
+// systemSearchDefaultsWith returns ndots/search from the general system resolver
 // configuration (used when a macOS domain-specific resolver supplies the
 // nameservers but search/ndots still come from the host defaults).
-func (app *App) systemSearchDefaults() (int, []string) {
-	_, ndots, search, err := config.GetDefaultServers()
+func systemSearchDefaultsWith(loadDefault serverConfigLoader) (int, []string) {
+	_, ndots, search, err := loadDefault()
 	if err != nil {
 		return 1, nil
 	}
