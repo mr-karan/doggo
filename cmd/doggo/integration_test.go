@@ -801,6 +801,60 @@ func TestEnvVarSetsStrategy(t *testing.T) {
 	}
 }
 
+// TestInvalidBooleanValuesFail verifies that a boolean option from the
+// environment or a config file with a value that is not a boolean is a hard error.
+func TestInvalidBooleanValuesFail(t *testing.T) {
+	serverAddr, stop := startDNSServer(t, "bool.test", "192.0.2.91")
+	defer stop()
+
+	configFile := func(contents string) string {
+		return "DOGGO_CONFIG=" + writeConfigFile(t, t.TempDir(), contents)
+	}
+
+	tests := []struct {
+		name     string
+		extraEnv string
+		args     []string
+		want     string
+	}{
+		{name: "trace env", extraEnv: "DOGGO_TRACE=yes", want: `invalid trace "yes"`},
+		{name: "debug env", extraEnv: "DOGGO_DEBUG=on", want: `invalid debug "on"`},
+		{name: "trace config", extraEnv: configFile("trace = \"yes\"\n"), want: `invalid trace "yes"`},
+		{name: "debug config", extraEnv: configFile("debug = \"on\"\n"), want: `invalid debug "on"`},
+		{name: "rd config", extraEnv: configFile("rd = 2\n"), want: `invalid rd "2"`},
+		{name: "one", extraEnv: "DOGGO_DEBUG=1"},
+		{name: "false", extraEnv: "DOGGO_TRACE=false"},
+		{name: "empty", extraEnv: "DOGGO_TRACE="},
+		{name: "flag wins over env", extraEnv: "DOGGO_TRACE=yes", args: []string{"--trace=false"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			args := append(test.args, "--timeout=2s", "@"+serverAddr, "A", "bool.test")
+			stdout, stderr, exit := runDoggoEnv(t, []string{test.extraEnv}, args...)
+			if test.want == "" {
+				if exit != 0 || !strings.Contains(stdout, "192.0.2.91") {
+					t.Fatalf("exit = %d, want 0 and the answer\nstdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+				}
+				return
+			}
+			if exit != 1 {
+				t.Fatalf("exit = %d, want 1\nstdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+			}
+			if !strings.Contains(stdout, test.want) {
+				t.Fatalf("output missing %q\nstdout:\n%s\nstderr:\n%s", test.want, stdout, stderr)
+			}
+		})
+	}
+
+	t.Run("version still works", func(t *testing.T) {
+		stdout, stderr, exit := runDoggoEnv(t, []string{"DOGGO_DEBUG=on"}, "--version")
+		if exit != 0 {
+			t.Fatalf("exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+		}
+	})
+}
+
 // TestExplicitConfigFlagLoadsFile verifies --config loads a file from an
 // arbitrary location outside the default search paths.
 func TestExplicitConfigFlagLoadsFile(t *testing.T) {
