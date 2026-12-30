@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-30
+
 ### Fixed
 
+- Collect search domains from reachable macOS `Supplemental` `scutil` resolvers so short hostnames (such as Tailscale MagicDNS names) expand and match split-DNS resolvers.
+- Show non-success DNS statuses (such as `REFUSED`) in the CLI table and include reply status and nameserver metadata in CLI and API JSON even when a reply contains no records.
+- Send an 8-byte EDNS client cookie when `--cookie` is enabled and clarify `--cookie` documentation.
+- Convert internationalized domain names (IDN) to ASCII punycode during `--authoritative` lookups.
 - Load `~/.config/doggo/config.toml` on macOS and Windows too, as the README describes.
+- Preserve existing URL query parameters when DNS over HTTPS falls back from `POST` to `GET`.
+- Apply `--reverse` to Globalping lookups by validating the IP target and querying `PTR`.
+- Reject unknown DNS classes, nameservers without a host (including empty-host DoH URLs), invalid boolean options from environment variables or config files, and malformed `ecs` subnets in web lookup requests.
 
 ## [1.5.0] - 2026-12-14
 
@@ -108,7 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Older release notes are available on the [GitHub releases page](https://github.com/mr-karan/doggo/releases).
 
-[Unreleased]: https://github.com/mr-karan/doggo/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/mr-karan/doggo/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/mr-karan/doggo/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/mr-karan/doggo/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/mr-karan/doggo/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/mr-karan/doggo/compare/v1.4.0...v1.4.1
