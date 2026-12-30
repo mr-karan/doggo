@@ -551,3 +551,82 @@ func TestHandleLookupRecursionDesiredFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleLookupValidatesECS(t *testing.T) {
+	addr, received := startRecordingUDPDNSServer(t)
+
+	tests := []struct {
+		name       string
+		ecs        any
+		wantStatus int
+		wantSubnet string
+	}{
+		{name: "omitted", wantStatus: http.StatusOK},
+		{name: "empty", ecs: "", wantStatus: http.StatusOK},
+		{name: "IPv4 subnet", ecs: "192.0.2.0/24", wantStatus: http.StatusOK, wantSubnet: "192.0.2.0/24"},
+		{name: "IPv6 subnet", ecs: "2001:db8::/32", wantStatus: http.StatusOK, wantSubnet: "2001:db8::/32"},
+		{name: "not a subnet", ecs: "foo", wantStatus: http.StatusBadRequest},
+		{name: "missing prefix length", ecs: "192.0.2.0", wantStatus: http.StatusBadRequest},
+		{name: "IPv4 prefix too long", ecs: "192.0.2.0/33", wantStatus: http.StatusBadRequest},
+		{name: "IPv6 prefix too long", ecs: "2001:db8::/129", wantStatus: http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := map[string]any{
+				"query":       []string{"example.test."},
+				"type":        []string{"A"},
+				"nameservers": []string{addr},
+				"timeout":     2,
+			}
+			if tt.ecs != nil {
+				body["ecs"] = tt.ecs
+			}
+			payload, err := json.Marshal(body)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			testApp := app.New(logger, nil, "test")
+			req := httptest.NewRequest(http.MethodPost, "/api/lookup/", bytes.NewReader(payload))
+			recorder := httptest.NewRecorder()
+			wrap(testApp, handleLookup).ServeHTTP(recorder, req)
+
+			// The server records a query before it answers, so any query sent
+			// for this request is already in the channel.
+			var sent *dns.Msg
+			select {
+			case sent = <-received:
+			default:
+			}
+
+			if recorder.Code != tt.wantStatus {
+				t.Fatalf("API status = %d, want %d; body: %s", recorder.Code, tt.wantStatus, recorder.Body.String())
+			}
+			if tt.wantStatus != http.StatusOK {
+				if !strings.Contains(recorder.Body.String(), "invalid ecs: ") {
+					t.Fatalf("body missing ECS validation error: %s", recorder.Body.String())
+				}
+				if sent != nil {
+					t.Fatalf("a query was sent for an invalid ecs value: %v", sent)
+				}
+				return
+			}
+			if sent == nil {
+				t.Fatal("no query reached the nameserver")
+			}
+			gotSubnet := ""
+			if opt := sent.IsEdns0(); opt != nil {
+				for _, option := range opt.Option {
+					if subnet, ok := option.(*dns.EDNS0_SUBNET); ok {
+						gotSubnet = fmt.Sprintf("%s/%d", subnet.Address, subnet.SourceNetmask)
+					}
+				}
+			}
+			if gotSubnet != tt.wantSubnet {
+				t.Fatalf("client subnet on the wire = %q, want %q", gotSubnet, tt.wantSubnet)
+			}
+		})
+	}
+}

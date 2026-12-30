@@ -74,6 +74,14 @@ func handleLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if ecs := app.QueryFlags.ECS; ecs != "" {
+		if _, err := resolvers.ParseECS(ecs); err != nil {
+			app.Logger.Error("error validating ecs", "error", err)
+			sendErrorResponse(w, fmt.Sprintf("invalid ecs: %v", err), http.StatusBadRequest, nil)
+			return
+		}
+	}
+
 	// Load Nameservers.
 	if err := app.LoadNameservers(); err != nil {
 		app.Logger.Error("error loading nameservers", "error", err)
