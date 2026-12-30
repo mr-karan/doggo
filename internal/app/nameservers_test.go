@@ -73,6 +73,31 @@ func TestLoadNameserversReturnsErrorWhenExplicitInternalStrategyHasNoPrivateName
 	}
 }
 
+func TestLoadNameserversRejectsNameserverWithoutHost(t *testing.T) {
+	for _, srv := range []string{
+		"",
+		"udp://",
+		"tcp://",
+		"tls://",
+		"quic://",
+		":5353",
+		":853",
+		"https://",
+		"https:///dns-query",
+		"https://:8443/dns-query",
+	} {
+		t.Run(srv, func(t *testing.T) {
+			app := newTestApp()
+			app.QueryFlags.Nameservers = []string{srv}
+
+			err := app.LoadNameservers()
+			if err == nil || !strings.Contains(err.Error(), "has no host") {
+				t.Fatalf("LoadNameservers() = %v with nameservers %v, want a \"has no host\" error", err, app.Nameservers)
+			}
+		})
+	}
+}
+
 func TestIsPrivateIP(t *testing.T) {
 	cases := []struct {
 		ip   string
