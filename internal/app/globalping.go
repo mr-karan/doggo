@@ -33,6 +33,14 @@ func (app *App) GlobalpingMeasurement() (*globalping.Measurement, error) {
 	if len(app.QueryFlags.QNames) > 1 {
 		return nil, errors.New("only one target is allowed for globalping")
 	}
+	if app.QueryFlags.ReverseLookup {
+		// Globalping takes the IP address itself as the target of a PTR query,
+		// not the in-addr.arpa or ip6.arpa name that App.ReverseLookup builds.
+		if net.ParseIP(app.QueryFlags.QNames[0]) == nil {
+			return nil, fmt.Errorf("--reverse needs an IP address, got %q", app.QueryFlags.QNames[0])
+		}
+		app.QueryFlags.QTypes = []string{"PTR"}
+	}
 	if len(app.QueryFlags.QTypes) > 1 {
 		return nil, errors.New("only one query type is allowed for globalping")
 	}
