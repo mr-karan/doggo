@@ -672,3 +672,61 @@ func TestDOHResolverCloseWithoutTransportIsNoOp(t *testing.T) {
 		t.Fatalf("second Close() = %v, want nil", err)
 	}
 }
+
+func TestDOHGETFallbackPreservesQueryParameters(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		methods []string
+		gotRaw  string
+	)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		methods = append(methods, r.Method)
+		if r.Method == http.MethodGet {
+			gotRaw = r.URL.RawQuery
+		}
+		mu.Unlock()
+
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		query := r.URL.Query()
+		if query.Get("token") != "secret" {
+			http.Error(w, "missing token", http.StatusUnauthorized)
+			return
+		}
+		if len(query["dns"]) != 1 {
+			http.Error(w, "expected single dns param", http.StatusBadRequest)
+			return
+		}
+		wire, err := base64.RawURLEncoding.DecodeString(query.Get("dns"))
+		if err != nil || dnsResponse(w, wire) != nil {
+			http.Error(w, "invalid DNS query", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	resolver, err := NewDOHResolver(server.URL+"/dns-query?token=secret&dns=stale", Options{
+		Logger:             discardLogger(),
+		Timeout:            2 * time.Second,
+		InsecureSkipVerify: true,
+	})
+	if err != nil {
+		t.Fatalf("NewDOHResolver: %v", err)
+	}
+	t.Cleanup(func() { _ = resolver.(*DOHResolver).Close() })
+
+	testDOHLookup(t, resolver)
+
+	mu.Lock()
+	gotMethods := strings.Join(methods, ",")
+	raw := gotRaw
+	mu.Unlock()
+	if gotMethods != "POST,GET" {
+		t.Fatalf("methods = %q, want POST,GET", gotMethods)
+	}
+	if !strings.Contains(raw, "token=secret") || strings.Contains(raw, "dns=stale") {
+		t.Fatalf("GET query = %q, want token=secret and stale dns replaced", raw)
+	}
+}
