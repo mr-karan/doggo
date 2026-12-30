@@ -455,8 +455,13 @@ func (app *App) logStrategyApplied(source, strategy string, beforeCount int, aft
 }
 
 func nameserverHost(ns models.Nameserver) string {
-	if u, err := url.Parse(ns.Address); err == nil && u.Hostname() != "" {
-		return u.Hostname()
+	if u, err := url.Parse(ns.Address); err == nil {
+		if u.Hostname() != "" {
+			return u.Hostname()
+		}
+		if ns.Type == models.DOHResolver {
+			return ""
+		}
 	}
 
 	host, _, err := net.SplitHostPort(ns.Address)
