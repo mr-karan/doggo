@@ -15,7 +15,11 @@ import (
 	"github.com/miekg/dns"
 )
 
-const defaultDNSPort = 53
+const (
+	defaultDNSPort = 53
+	// kSCNetworkReachabilityFlagsReachable in SystemConfiguration.framework.
+	reachFlagReachable uint32 = 0x00000002
+)
 
 // scutilResolver represents a parsed resolver from scutil --dns output
 type scutilResolver struct {
@@ -26,14 +30,19 @@ type scutilResolver struct {
 	searchDomains []string
 	options       []string
 	flags         []string
+	reach         uint32
+	hasReach      bool
 }
 
 // GetDefaultServers retrieves DNS configuration from macOS SystemConfiguration
 // by parsing the output of 'scutil --dns'. Falls back to /etc/resolv.conf on failure.
 //
-// Only general-purpose resolvers are returned: Supplemental and domain-scoped
+// Only general-purpose resolvers supply nameservers: Supplemental and domain-scoped
 // resolvers are excluded because they apply to specific domains, not arbitrary
-// queries. See GetAllServers for the strategy-aware variant.
+// queries. Reachable non-domain-scoped Supplemental resolvers still contribute
+// their search domains (e.g. Tailscale MagicDNS) so short hostnames can be
+// expanded and matched against domain-specific resolvers. See GetAllServers for
+// the strategy-aware variant.
 func GetDefaultServers() ([]string, int, []string, error) {
 	return getSystemServers(false)
 }
@@ -110,10 +119,25 @@ func getResolversFromScutil(includeSupplemental bool) ([]string, int, []string, 
 		return nil, 0, nil, fmt.Errorf("failed to parse scutil output: %w", err)
 	}
 
+	nameservers, searchDomains, err := extractServersAndSearchDomains(resolvers, includeSupplemental)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+
+	// ndots: try to read from /etc/resolv.conf, default to 1
+	ndots := 1
+	if cfg, err := dns.ClientConfigFromFile("/etc/resolv.conf"); err == nil {
+		ndots = cfg.Ndots
+	}
+
+	return nameservers, ndots, searchDomains, nil
+}
+
+func extractServersAndSearchDomains(resolvers []scutilResolver, includeSupplemental bool) ([]string, []string, error) {
 	validResolvers := filterResolvers(resolvers, includeSupplemental)
 
 	if len(validResolvers) == 0 {
-		return nil, 0, nil, fmt.Errorf("no valid resolvers found")
+		return nil, nil, fmt.Errorf("no valid resolvers found")
 	}
 
 	// Aggregate nameservers from all valid resolvers
@@ -133,16 +157,13 @@ func getResolversFromScutil(includeSupplemental bool) ([]string, int, []string, 
 		}
 	}
 
-	// Aggregate search domains from all valid resolvers
-	searchDomains := aggregateSearchDomains(validResolvers)
+	// Aggregate search domains from all reachable non-mDNS, non-domain-scoped
+	// resolvers (including Supplemental resolvers without a domain line, such
+	// as Tailscale MagicDNS), even when their nameservers are excluded from
+	// general queries.
+	searchDomains := aggregateSearchDomains(resolvers)
 
-	// ndots: try to read from /etc/resolv.conf, default to 1
-	ndots := 1
-	if cfg, err := dns.ClientConfigFromFile("/etc/resolv.conf"); err == nil {
-		ndots = cfg.Ndots
-	}
-
-	return nameservers, ndots, searchDomains, nil
+	return nameservers, searchDomains, nil
 }
 
 // parseScutilOutput parses the output of scutil --dns
@@ -161,6 +182,7 @@ func parseScutilOutput(output string) ([]scutilResolver, error) {
 	optionsRe := regexp.MustCompile(`^\s+options\s*:\s*(.+)`)
 	flagsRe := regexp.MustCompile(`^\s+flags\s*:\s*(.+)`)
 	portRe := regexp.MustCompile(`^\s+port\s*:\s*(\d+)`)
+	reachRe := regexp.MustCompile(`^\s+reach\s*:\s*(?:0x)?([0-9a-fA-F]+)`)
 
 	for _, line := range lines {
 		if strings.Contains(line, "DNS configuration (for scoped queries)") {
@@ -228,6 +250,15 @@ func parseScutilOutput(output string) ([]scutilResolver, error) {
 			}
 			continue
 		}
+
+		// Parse reachability bitmask (e.g. "0x00000003 (Reachable,Transient Connection)")
+		if matches := reachRe.FindStringSubmatch(line); matches != nil {
+			if v, err := strconv.ParseUint(matches[1], 16, 32); err == nil {
+				current.reach = uint32(v)
+				current.hasReach = true
+			}
+			continue
+		}
 	}
 
 	// Don't forget the last resolver
@@ -285,6 +316,15 @@ func isSupplemental(r scutilResolver) bool {
 // These should NOT be used for general DNS queries.
 func isDomainSpecific(r scutilResolver) bool {
 	return r.domain != ""
+}
+
+// isReachable reports whether scutil marked the resolver reachable.
+// When a resolver block omits the reach field, it is treated as reachable.
+func isReachable(r scutilResolver) bool {
+	if !r.hasReach {
+		return true
+	}
+	return r.reach&reachFlagReachable != 0
 }
 
 // matchDomainNameservers picks domain-specific resolvers whose domain is a
@@ -396,24 +436,28 @@ func nameUnderDomain(name, domain string) bool {
 	return strings.HasSuffix(name, "."+domain)
 }
 
-// aggregateSearchDomains collects search domains from all resolvers
+// aggregateSearchDomains collects search domains from reachable general and
+// non-domain-scoped Supplemental resolvers in scutil order, deduplicating
+// case-insensitively (ignoring trailing dots) while preserving order.
+//
+// mDNS resolvers, unreachable resolvers, and domain-scoped resolvers (which
+// carry a "domain" match rule rather than global search suffixes) are skipped.
 func aggregateSearchDomains(resolvers []scutilResolver) []string {
 	seen := make(map[string]bool)
 	result := make([]string, 0)
 
 	for _, r := range resolvers {
-		// Add domain if present
-		if r.domain != "" && !seen[r.domain] {
-			result = append(result, r.domain)
-			seen[r.domain] = true
+		if isMDNS(r) || isDomainSpecific(r) || !isReachable(r) {
+			continue
 		}
 
-		// Add search domains
 		for _, sd := range r.searchDomains {
-			if !seen[sd] {
-				result = append(result, sd)
-				seen[sd] = true
+			key := normalizeDNSName(sd)
+			if key == "" || seen[key] {
+				continue
 			}
+			result = append(result, sd)
+			seen[key] = true
 		}
 	}
 

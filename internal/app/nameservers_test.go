@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/miekg/dns"
+	"github.com/mr-karan/doggo/pkg/config"
 	"github.com/mr-karan/doggo/pkg/models"
 )
 
@@ -424,6 +425,104 @@ func TestClosestZoneConvertsIDNA(t *testing.T) {
 		got, err := app.closestZone(new(dns.Client), conn.LocalAddr().String(), "xn--example-.example.")
 		if err == nil {
 			t.Fatalf("closestZone = %q, want an error", got)
+		}
+	})
+}
+
+func TestSplitDNSShortHostnameRoutingWithSupplementalSearchDomain(t *testing.T) {
+	// Simulates macOS with Tailscale MagicDNS after #283:
+	// GetDefaultServers returns DHCP nameservers plus the Supplemental search domain;
+	// GetAllServers also includes 100.100.100.100;
+	// MatchDomainNameservers routes *.tail6b9dd8.ts.net to 100.100.100.100.
+	loadDefault := func() ([]string, int, []string, error) {
+		return []string{"1.1.1.1", "8.8.8.8"}, 1, []string{"tail6b9dd8.ts.net"}, nil
+	}
+	loadAll := func() ([]string, int, []string, error) {
+		return []string{"100.100.100.100", "1.1.1.1", "8.8.8.8"}, 1, []string{"tail6b9dd8.ts.net"}, nil
+	}
+	matchDomain := func(qnames []string) ([]config.DomainNameserver, []string, bool) {
+		for _, q := range qnames {
+			if q != "tail6b9dd8.ts.net" && !strings.HasSuffix(q, ".tail6b9dd8.ts.net") {
+				return nil, nil, false
+			}
+		}
+		return []config.DomainNameserver{{IP: "100.100.100.100"}}, []string{"tail6b9dd8.ts.net"}, true
+	}
+
+	t.Run("short hostname uses supplemental search domain and routes to MagicDNS", func(t *testing.T) {
+		app := newTestApp()
+		app.QueryFlags.QNames = []string{"myhost"}
+		app.QueryFlags.UseSearchList = true
+		app.ResolverOpts.Ndots = -1
+
+		err := app.loadSystemNameserversWith(func() ([]models.Nameserver, int, []string, error) {
+			return app.getDefaultServersWith(loadDefault, loadAll, matchDomain)
+		})
+		if err != nil {
+			t.Fatalf("loadSystemNameserversWith: %v", err)
+		}
+		wantNS := []models.Nameserver{{Address: "100.100.100.100:53", Type: models.UDPResolver}}
+		assertNameservers(t, app.Nameservers, wantNS)
+		if !reflect.DeepEqual(app.ResolverOpts.SearchList, []string{"tail6b9dd8.ts.net"}) {
+			t.Fatalf("SearchList = %v, want [tail6b9dd8.ts.net]", app.ResolverOpts.SearchList)
+		}
+	})
+
+	t.Run("public hostname stays on DHCP nameservers", func(t *testing.T) {
+		app := newTestApp()
+		app.QueryFlags.QNames = []string{"example.com"}
+		app.QueryFlags.UseSearchList = true
+		app.ResolverOpts.Ndots = -1
+
+		err := app.loadSystemNameserversWith(func() ([]models.Nameserver, int, []string, error) {
+			return app.getDefaultServersWith(loadDefault, loadAll, matchDomain)
+		})
+		if err != nil {
+			t.Fatalf("loadSystemNameserversWith: %v", err)
+		}
+		wantNS := []models.Nameserver{
+			{Address: "1.1.1.1:53", Type: models.UDPResolver},
+			{Address: "8.8.8.8:53", Type: models.UDPResolver},
+		}
+		assertNameservers(t, app.Nameservers, wantNS)
+	})
+
+	t.Run("internal strategy discovers MagicDNS for non-tailnet query", func(t *testing.T) {
+		app := newTestApp()
+		app.QueryFlags.QNames = []string{"example.com"}
+		app.QueryFlags.UseSearchList = true
+		app.QueryFlags.Strategy = "internal"
+		app.ResolverOpts.Ndots = -1
+
+		err := app.loadSystemNameserversWith(func() ([]models.Nameserver, int, []string, error) {
+			return app.getDefaultServersWith(loadDefault, loadAll, matchDomain)
+		})
+		if err != nil {
+			t.Fatalf("loadSystemNameserversWith: %v", err)
+		}
+		wantNS := []models.Nameserver{{Address: "100.100.100.100:53", Type: models.UDPResolver}}
+		assertNameservers(t, app.Nameservers, wantNS)
+	})
+
+	t.Run("search disabled keeps short hostname on DHCP nameservers", func(t *testing.T) {
+		app := newTestApp()
+		app.QueryFlags.QNames = []string{"myhost"}
+		app.QueryFlags.UseSearchList = false
+		app.ResolverOpts.Ndots = -1
+
+		err := app.loadSystemNameserversWith(func() ([]models.Nameserver, int, []string, error) {
+			return app.getDefaultServersWith(loadDefault, loadAll, matchDomain)
+		})
+		if err != nil {
+			t.Fatalf("loadSystemNameserversWith: %v", err)
+		}
+		wantNS := []models.Nameserver{
+			{Address: "1.1.1.1:53", Type: models.UDPResolver},
+			{Address: "8.8.8.8:53", Type: models.UDPResolver},
+		}
+		assertNameservers(t, app.Nameservers, wantNS)
+		if len(app.ResolverOpts.SearchList) != 0 {
+			t.Fatalf("SearchList = %v, want empty when --search=false", app.ResolverOpts.SearchList)
 		}
 	})
 }
